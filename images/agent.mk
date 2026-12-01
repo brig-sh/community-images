@@ -11,11 +11,12 @@
 # Both sources are public, so nothing here needs credentials:
 #
 #   URUNC_SRC   a urunc checkout at the commit URUNC_REF pins, which is where
-#               cmd/urunit-agent lives (urunc-dev/urunc). That commit is
-#               shared with hull and hull-assets -- see the note on URUNC_REF.
+#               cmd/urunit-agent lives (the brig branch of
+#               NOFireAI/urunc_fork). That commit is shared with hull and
+#               boot-assets -- see the note on URUNC_REF.
 #   URUNIT_SRC  a urunit checkout at the commit URUNIT_REF pins, which carries
 #               the controlling-tty and reaping fixes. That commit is shared
-#               with hull-assets -- see the note on URUNIT_REF.
+#               with boot-assets -- see the note on URUNIT_REF.
 #
 # Leave them unset and `make build` clones both into dist/src itself.
 #
@@ -106,13 +107,14 @@ REVISION    ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 
 URUNC_SRC   ?=
 URUNIT_SRC  ?=
-URUNC_REPO  ?= https://github.com/urunc-dev/urunc
+URUNC_REPO  ?= https://github.com/NOFireAI/urunc_fork
 
 # URUNC_REF is a commit, and it is the same commit two other repositories pin:
 #
-#   hull/go.mod       require github.com/urunc-dev/urunc <pseudo-version>
-#                     v0.8.2-0.20261110121113-5c6bc7060d4f
-#   hull-assets/PINS  URUNC_REF
+#   hull/go.mod       replace github.com/urunc-dev/urunc =>
+#                       github.com/NOFireAI/urunc_fork
+#                       v0.8.2-0.20261201194151-4b4e8a72f618
+#   boot-assets/PINS  URUNC_REF
 #
 # Bump all three in one change. They are one pin written down three times
 # because three different things are built from it, and the agent wire protocol
@@ -122,31 +124,34 @@ URUNC_REPO  ?= https://github.com/urunc-dev/urunc
 # This was a floating branch (darwin/converge) while the other two were on a
 # commit -- and on a different line entirely, so the agent baked into every
 # published, signed guest image was built from source that hull had never been
-# compiled against. hull-assets/PINS describes what that looks like from the
+# compiled against. boot-assets/PINS describes what that looks like from the
 # outside: a guest that boots and then refuses to exec. Nothing about the
 # signature on those images was wrong; a signature says who built an artifact,
 # not that it agrees with the one next to it.
 #
-# hull-assets' ci/check-pin-coherence.sh compares the three and fails on
-# divergence, so a bump that misses one of them stops being something you find
-# out about from a guest.
-URUNC_REF   ?= 5c6bc7060d4f6d33b0d4e8fd388f9f04cc88510b
+# boot-assets' ci/check-pin-coherence.sh compares the three. boot-assets moves
+# first and publishes; it fails on a pin that is wrong there and names any of
+# the other two that has not followed yet, so a bump that misses one of them
+# stops being something you find out about from a guest.
+URUNC_REF   ?= 4b4e8a72f61878062862171c93ee96005f58bdfe
 
 URUNIT_REPO ?= https://github.com/NOFireAI/urunit
 # A commit, for the same reason URUNC_REF is one: this is PID 1 in every
 # published, signed guest image, and while it was a branch two builds of the
 # same commit of this repository could ship two different inits.
 #
-# It is the commit hull-assets/PINS pins as URUNIT_REF, and the one URUNC_REF
+# It is the commit boot-assets/PINS pins as URUNIT_REF, and the one URUNC_REF
 # pins in packaging/container-initrd/urunit.pin:
 #
-#   hull-assets/PINS  URUNIT_REF
+#   boot-assets/PINS  URUNIT_REF
 #
 # It reads the urunit.conf that URUNC_REF writes, so the two move together.
-# It is on stack/10-acpi-power-button, since main does not carry the
-# single-binary urunit yet. hull-assets' ci/check-pin-coherence.sh compares
-# this URUNIT_REF with PINS too.
-URUNIT_REF  ?= 48a61bd480eb57871204523312127b06d0a05363
+# It is on nofire, which carries our stack on top of upstream urunit: one early
+# init, /init, on every host, the host name from /urunc-hostname, and EMBED,
+# which a build that passes no EMBED, as this one is, leaves out.
+# boot-assets' ci/check-pin-coherence.sh compares this URUNIT_REF with PINS
+# too.
+URUNIT_REF  ?= eddeae7b54f0b3a9aa4c4655670147675bb29502
 
 BUILD_DIR   := dist
 
