@@ -1,0 +1,57 @@
+#!/bin/sh
+# add-agent-user <login> <uid>
+#
+# Creates the account an agent image runs as, plus /work and a passwordless
+# sudoers drop-in for it. Called from images/<agent>/Dockerfile with that
+# image's AGENT_USER and AGENT_UID build arguments.
+#
+# uid 501 is the first human user on macOS, 1000 the first on Linux. Files the
+# agent writes to a virtiofs share (its persistent home, a mounted project)
+# then carry the host user's ownership and stay writable from both sides.
+#
+# ubuntu:24.04 already ships an `ubuntu` account on 1000:1000, so a plain
+# `useradd -u 1000` fails with "UID already in use". Reaching for 1001 instead
+# puts the agent on a uid no host user has. So an existing holder of the uid is
+# taken over and renamed. Renaming is also the only way to land on gid 1000:
+# useradd puts the new group on the next free id while `ubuntu` still holds
+# 1000, which is why a 501 build ends up on gid 1001.
+#
+# -c "" and -G "" make the taken-over account match one useradd would create.
+# The inherited `ubuntu` account describes itself as "Ubuntu" and sits in
+# eight groups. Dropping `sudo` with the rest costs nothing: the drop-in below
+# is what grants sudo.
+#
+# The login is load-bearing. brig derives the guest account from the last path
+# element of a profile's `guestHome:`, so renaming it breaks every profile that
+# points at the old home.
+#
+# root gets no account and no drop-in: it already has a home and sudo. On uid 0
+# the takeover branch would pick `root` as the holder and try to rename it,
+# and usermod refuses because pid 1 is using it.
+#
+# An account that already exists on the requested uid is kept as it is. That
+# is claude-ubuntu, which runs as the stock `ubuntu` account on 1000.
+set -eu
+
+[ $# -eq 2 ] || { echo "usage: add-agent-user <login> <uid>" >&2; exit 2; }
+login=$1
+uid=$2
+
+mkdir -p /work
+[ "$login" = root ] && exit 0
+
+if [ "$(id -u "$login" 2>/dev/null)" = "$uid" ]; then
+	:
+elif getent passwd "$login" >/dev/null; then
+	echo "add-agent-user: $login exists on uid $(id -u "$login"), not $uid" >&2
+	exit 1
+elif holder="$(getent passwd "$uid" | cut -d: -f1)" && [ -n "$holder" ]; then
+	groupmod -n "$login" "$(id -gn "$holder")"
+	usermod -l "$login" -d "/home/$login" -m -s /bin/bash -c "" -G "" "$holder"
+else
+	useradd -m -u "$uid" -s /bin/bash "$login"
+fi
+
+chown "$login:$(id -gn "$login")" /work
+printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$login" > "/etc/sudoers.d/$login"
+chmod 0440 "/etc/sudoers.d/$login"
