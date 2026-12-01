@@ -50,7 +50,9 @@ in the home directory, which is what brig persists for you.
 
 ### What is in them
 
-Ubuntu 24.04, the agent CLI, and enough to do real work with it:
+Every agent image is built on [`agent-base`](images/agent-base): Ubuntu 24.04
+and enough to do real work. The agent image adds its own account and its CLI
+on top.
 
 | | |
 | --- | --- |
@@ -59,12 +61,17 @@ Ubuntu 24.04, the agent CLI, and enough to do real work with it:
 | C/C++ | `build-essential`, `pkg-config` |
 | Python | `python3` with `venv` and `pip` |
 | Rust | rustup under `/usr/local`, with `clippy` and `rustfmt` |
-| Go | claude-code only: the newest stable release, in `/usr/local/go` |
+| Go | the newest stable release at build time, in `/usr/local/go` |
 | GitHub | `gh`, from GitHub's signed apt repo |
 
 Rust is the expensive one -- it roughly triples the image. If that matters more
-to you than having it preinstalled, build your own without it: the Dockerfiles
-are small and the rustup stanza is one block to delete.
+to you than having it preinstalled, build your own base without it: the
+rustup stanza in `images/agent-base/Dockerfile` is one block to delete.
+
+`agent-base` is published too, as `ghcr.io/brig-sh/agent-base` (`arm64`,
+`amd64` and a `latest` index), signed like the agent images. It is the place
+to start for an agent we do not ship; see
+[bring your own image](docs/bring-your-own-image.md).
 
 The agent user also has **passwordless `sudo`**, so the agent can install
 whatever a task turns out to need:

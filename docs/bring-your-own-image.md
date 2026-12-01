@@ -11,8 +11,9 @@ building a guest image from scratch, and running a plain container image.
 
 The quickest path. Our images carry TLS roots, curl, git, a few networking
 tools, the agent CLI, node for the agents' own skills and plugins, a C
-toolchain, python3 with venv and pip, Rust with clippy and rustfmt, `gh`, and
-passwordless `sudo` for the agent user.
+toolchain, python3 with venv and pip, Rust with clippy and rustfmt, Go, `gh`,
+and passwordless `sudo` for the agent user. All of that except the CLI comes
+from `agent-base`.
 
 That last part matters more than it sounds. The agent can `apt-get install`
 whatever a task turns out to need, at runtime, without a derived image at all:
@@ -29,7 +30,7 @@ FROM ghcr.io/brig-sh/claude-code:arm64
 
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    golang openjdk-21-jdk-headless \
+    openjdk-21-jdk-headless postgresql-client \
  && rm -rf /var/lib/apt/lists/*
 USER claude
 ```
@@ -47,19 +48,18 @@ That is the bootable part, and it is inherited from the base for free.
 ## Building a guest image from scratch
 
 For an agent we do not ship, copy the closest `images/<agent>/` directory and
-replace the install stanza. The skeleton is:
+replace the install stanza. Start from `ghcr.io/brig-sh/agent-base`, the image
+every agent here is built on. It has the toolchains and the `add-agent-user`
+helper, which creates the account with the uid handling brig needs. The
+skeleton is:
 
 ```dockerfile
 #syntax=harbor.nbfc.io/nubificus/bunny:latest@sha256:f4e9d86375f6975600d3c569a717ee9c6b2d9d5f607ad1d4a49daa05d8cf3893
 
-FROM ubuntu:24.04
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git bash procps \
- && rm -rf /var/lib/apt/lists/*
+FROM ghcr.io/brig-sh/agent-base:latest
 
 ARG AGENT_UID=501
-RUN useradd -m -u ${AGENT_UID} -s /bin/bash myagent
+RUN add-agent-user myagent ${AGENT_UID}
 
 # ... install the CLI into /usr/local/bin, then run it once with --version
 # so a broken install fails the build rather than the boot ...
@@ -68,6 +68,11 @@ USER myagent
 WORKDIR /home/myagent
 CMD ["/bin/bash"]
 ```
+
+Pin the base by digest for a reproducible build:
+`crane digest ghcr.io/brig-sh/agent-base:latest`. Use `FROM ubuntu:24.04`
+instead if you want none of our toolchains; you then create the account
+yourself.
 
 The `#syntax` line is what makes this bootable. It swaps in
 [bunny](https://github.com/nubificus/bunny) as the BuildKit frontend, which

@@ -51,7 +51,7 @@ mount root returns `EINVAL`.
 `claude-code` takes its uid from `AGENT_UID`, and 501 is right for macOS. For
 a Linux host it needs 1000, and there it runs into a wall: bunny, the BuildKit
 frontend that packages the bootable variant, **ignores `--build-arg`**. So
-`make base AGENT_UID=1000` produces a healthy-looking image still on 501, and
+`make bunny AGENT_UID=1000` produces a healthy-looking image still on 501, and
 only the stock variant can carry a different uid.
 
 This image reads no build argument. The account comes from the base and the

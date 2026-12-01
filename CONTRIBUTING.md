@@ -21,8 +21,9 @@ than that, the build tooling is wrong and we would rather hear about it.
 2. Edit `images/myagent/Makefile` -- it is four lines. `AGENT` is the
    directory and image name, `CLI` is the binary `make check` looks for.
 
-3. Edit `images/myagent/Dockerfile`. Change the user name, the install stanza,
-   and the header comment. Take the CLI version from an `ARG` (see below for
+3. Edit `images/myagent/Dockerfile`. It starts `FROM ${AGENT_BASE}`, which
+   brings the toolchains and the `add-agent-user` helper. Change the
+   `AGENT_USER` default, the install stanza, and the header comment. Take the CLI version from an `ARG` (see below for
    its default), and run it once with `--version` at the end of the install
    layer.
 
@@ -59,11 +60,25 @@ Nothing exotic, but these come up:
 - The install tree is readable by the unprivileged user. npm and pip install
   as root; the guest does not run as root.
 - `--no-install-recommends`, and the apt lists cleaned in the same layer.
+- Nothing the other agents would also want goes into an agent's Dockerfile.
+  A toolchain or a tool every agent can use goes into `images/agent-base`, so
+  every image gets it. An agent's Dockerfile holds its account, its CLI and
+  what only that CLI needs (eg. sshd for herdr).
 
-The Dockerfiles are repetitive on purpose. Please resist factoring the common
-parts into a shared base image -- being able to read one file top to bottom
-and know exactly what is in a sandbox is worth more here than avoiding the
-duplication.
+## The shared base
+
+`images/agent-base` holds what every agent image has in common: the apt
+toolchain, `gh`, Rust, Go, node, the locale, and `add-agent-user`, which
+creates the agent's account with the uid handling in one place. It is a plain
+OCI image. bunny only runs at the agent layer.
+
+`make build` in an agent directory rebuilds the base first, so an agent image
+is always built on the base from the same commit. `make check` asserts that
+the agent image sits on the layers of that local base. bunny ignores
+`--build-arg`, so it cannot be told which base to use, and it pulls the
+published one when the local tag is missing.
+
+A change to `images/agent-base` rebuilds every agent image in CI.
 
 ## Bumping a version
 
