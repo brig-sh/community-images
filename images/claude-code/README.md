@@ -1,7 +1,8 @@
 # Claude Code guest image
 
 Claude Code as a bootable guest image: Ubuntu 24.04 (arm64), the `claude` CLI,
-and the urunc guest init. Published as `ghcr.io/brig-sh/claude-code:arm64`.
+and the urunc guest init. CI publishes the stock image on root,
+`ghcr.io/brig-sh/claude-code-stock:root`; the bootable image is a local build.
 
 Installed with Anthropic's own install script, then relocated to
 `/usr/local/bin/claude`. The in-guest auto-updater is switched off, so the

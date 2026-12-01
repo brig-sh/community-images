@@ -1,7 +1,8 @@
 # Gemini CLI guest image
 
 Gemini CLI as a bootable guest image: Ubuntu 24.04 (arm64), the `gemini` CLI,
-and the urunc guest init. Published as `ghcr.io/brig-sh/gemini:arm64`.
+and the urunc guest init. CI publishes the stock image on root,
+`ghcr.io/brig-sh/gemini-stock:root`; the bootable image is a local build.
 
 Gemini CLI publishes no native Linux binary, only an npm package whose entry
 point is bundled JavaScript. Every image here carries node 22 for the agent's

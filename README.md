@@ -238,7 +238,7 @@ are: bunny ignores `--build-arg`. That costs nothing today, because the
 profiles that boot these images are `genericBoot` profiles pointing at the
 stock package.
 
-Prefer `:latest` or a digest. Pulling the wrong architecture here is worse
+Prefer `:root` or a digest. Pulling the wrong architecture here is worse
 than usual: each one bundles a different guest kernel, so it does not merely
 run slowly under emulation, it does not boot at all.
 
@@ -301,6 +301,8 @@ unprivileged user. Useful knobs, all overridable on the command line:
 | `IMAGE` | `ghcr.io/brig-sh/<agent>:<arch>` | Tag to build |
 | `PLATFORM` | `linux/arm64` | Build platform (`linux/amd64` also builds the guest kernel) |
 | `AGENT_UID` | `501` | uid of the in-guest user (`1000` for a Linux host) |
+| `AGENT_BASE` | `ghcr.io/brig-sh/agent-base:latest` | Tag the local base is built as, and the one every agent `Dockerfile` starts `FROM` |
+| `AGENT_BASE_PREBUILT` | (empty) | `1` skips the base build and uses an `AGENT_BASE` already loaded for `PLATFORM` (CI does this) |
 | `CLI_VERSION` | (empty) | agent CLI release for an image that names its ARG in `CLI_VERSION_ARG` (the Claude images: `CLAUDE_VERSION`); empty keeps the Dockerfile's default |
 | `URUNC_SRC` / `URUNIT_SRC` | cloned into `dist/src` | Guest init checkouts |
 
@@ -310,11 +312,18 @@ stay writable from both sides. On a Linux host, set it to your own uid.
 
 ## How an image is put together
 
-Two stages, and the split matters.
+Three stages, and the split matters.
 
-The `Dockerfile` is a [bunny](https://github.com/nubificus/bunny) build. The
-`#syntax` line at the top swaps in bunny as the BuildKit frontend, which
-packages the result as a bootable microVM image rather than a plain container:
+`images/agent-base` comes first. It is a plain OCI image with the toolchains,
+the locale and `add-agent-user`, and `make build` in an agent directory builds
+it locally before anything else. `make check` then asserts the agent image sits
+on that local base, since bunny pulls the published one when the local tag is
+missing.
+
+The agent's `Dockerfile` is a [bunny](https://github.com/nubificus/bunny)
+build, `FROM` that base. The `#syntax` line at the top swaps in bunny as the
+BuildKit frontend, which packages the result as a bootable microVM image rather
+than a plain container:
 a guest kernel under `/.boot`, the urunc metadata in `/urunc.json`, and the
 rootfs. Delete that one line and you get an ordinary OCI image, which is a
 perfectly good thing to have.

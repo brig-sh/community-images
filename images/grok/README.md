@@ -1,7 +1,8 @@
 # Grok CLI guest image
 
 Grok CLI as a bootable guest image: Ubuntu 24.04 (arm64), the `grok` CLI,
-and the urunc guest init. Published as `ghcr.io/brig-sh/grok:arm64`.
+and the urunc guest init. CI publishes the stock image on root,
+`ghcr.io/brig-sh/grok-stock:root`; the bootable image is a local build.
 
 `@xai-official/grok` is a thin node launcher and the real binary arrives as
 a per-platform optional dependency, so the guest carries node 22 for the

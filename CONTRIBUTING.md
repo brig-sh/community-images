@@ -23,9 +23,9 @@ than that, the build tooling is wrong and we would rather hear about it.
 
 3. Edit `images/myagent/Dockerfile`. It starts `FROM ${AGENT_BASE}`, which
    brings the toolchains and the `add-agent-user` helper. Change the
-   `AGENT_USER` default, the install stanza, and the header comment. Take the CLI version from an `ARG` (see below for
-   its default), and run it once with `--version` at the end of the install
-   layer.
+   `AGENT_USER` default, the install stanza, and the header comment. Take
+   the CLI version from an `ARG` (see below for its default), and run it
+   once with `--version` at the end of the install layer.
 
 4. Edit `images/myagent/Dockerfile.overlay` -- only the `LABEL` block, to name
    the agent.
@@ -41,9 +41,10 @@ than that, the build tooling is wrong and we would rather hear about it.
    make -C images/myagent build check
    ```
 
-Open the pull request once `check` passes. CI will build it again on a clean
-runner, which catches the things that only work because of something on your
-machine.
+Open the pull request once `check` passes. CI builds the stock image on root
+again on a clean runner, which catches the things that only work because of
+something on your machine. CI does not run the bunny build, so your `make
+build check` is the one that covers the bootable image.
 
 ## What we look for in review
 
@@ -78,7 +79,9 @@ the agent image sits on the layers of that local base. bunny ignores
 `--build-arg`, so it cannot be told which base to use, and it pulls the
 published one when the local tag is missing.
 
-A change to `images/agent-base` rebuilds every agent image in CI.
+A change to `images/agent-base` rebuilds every agent image on a push to main.
+A pull request that also touches an agent directory builds the base and that
+agent only, the same narrowing that applies to `agent.mk` and the workflow.
 
 ## Bumping a version
 
