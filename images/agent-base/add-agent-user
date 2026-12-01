@@ -25,9 +25,9 @@
 # element of a profile's `guestHome:`, so renaming it breaks every profile that
 # points at the old home.
 #
-# root gets no account and no drop-in: it already has a home and sudo. On uid 0
-# the takeover branch would pick `root` as the holder and try to rename it,
-# and usermod refuses because pid 1 is using it.
+# root gets no account and no drop-in: it already has a home and sudo. Any
+# other login on uid 0 is refused. The takeover branch would pick `root` as the
+# holder and try to rename it, and usermod refuses because pid 1 is using it.
 #
 # An account that already exists on the requested uid is kept as it is. That
 # is claude-ubuntu, which runs as the stock `ubuntu` account on 1000.
@@ -39,6 +39,10 @@ uid=$2
 
 mkdir -p /work
 [ "$login" = root ] && exit 0
+if [ "$uid" = 0 ]; then
+	echo "add-agent-user: uid 0 is root's, use the login root" >&2
+	exit 1
+fi
 
 if [ "$(id -u "$login" 2>/dev/null)" = "$uid" ]; then
 	:
