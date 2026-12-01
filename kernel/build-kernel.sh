@@ -68,8 +68,9 @@ PROFILE="${PROFILE:-arm64}"
 #
 # and paste what that prints below, in the same commit as the KVER bump.
 #
-# hull-assets/PINS records the same two values for the boot-bundle kernel.
-# Nothing compares them for you, so keep them in step when either moves.
+# This is the guest kernel of the agent images' profiles. The boot bundle's
+# kernel is another build, pinned in boot-assets/PINS (KVER and KVER_SHA256
+# there, on its own LTS series), and the two move independently.
 KVER_PINNED=6.12.95                     # 6.12 LTS, pinned; bump deliberately
 KVER_PINNED_SHA256=a9e8c51fcb1e695d1d35dde5886cba579cb6f29c9646c5889f39d63841d4b9f6
 

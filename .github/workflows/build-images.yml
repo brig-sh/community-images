@@ -108,7 +108,7 @@ env:
   #       workflow, on main"; without the anchor it only said "built somewhere
   #       in this repo".
   #
-  # hull-assets anchors its bundle signatures the same way; this is that form.
+  # boot-assets anchors its bundle signatures the same way; this is that form.
   COSIGN_IDENTITY: '^https://github\.com/brig-sh/community-images/\.github/workflows/build-images\.yml@refs/heads/main$'
 
 jobs:
