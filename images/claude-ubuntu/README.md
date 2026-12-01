@@ -10,9 +10,9 @@ as is already there and already on the uid that matches whoever is running
 brig.
 
 ```bash
-docker pull ghcr.io/brig-sh/claude-ubuntu-stock          # ordinary container
-docker pull ghcr.io/brig-sh/claude-ubuntu-stock:root     # the same, on root
-docker pull ghcr.io/brig-sh/claude-ubuntu                # bootable guest image
+docker pull ghcr.io/brig-sh/claude-ubuntu-stock:root     # on root, what CI publishes
+make -C images/claude-ubuntu stock                       # on ubuntu (1000), local build
+make -C images/claude-ubuntu build                       # bootable guest image, local build
 ```
 
 ## The root tag

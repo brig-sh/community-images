@@ -4,9 +4,4 @@
 AGENT := pi
 CLI   := pi
 
-# A rootless brig install needs the guest on root; see ALT_USERS in ../agent.mk.
-# Published as pi-stock:<arch>-root, stock only, because bunny ignores
-# --build-arg and the bootable image cannot take it.
-ALT_USERS := root
-
 include ../agent.mk

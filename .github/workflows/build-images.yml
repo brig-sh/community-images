@@ -7,8 +7,8 @@ name: Build images
 # this workflow rebuilds everything, since every job depends on it.
 #
 #   pull_request      build the changed images, do not push. Proof that the
-#                     Dockerfiles still assemble and that what they produce is
-#                     bootable (see `make check`).
+#                     Dockerfiles still assemble and that what they produce
+#                     passes `make check-stock`.
 #   push to main      build the changed images and publish them. This is the
 #                     "CI publishes on change" path.
 #   workflow_dispatch build one image or all of them, publish with push=true.
@@ -22,8 +22,15 @@ name: Build images
 # against is this file's path on this repo's main branch; the exact command
 # is in the README.
 #
+# CI builds one variant per agent: the stock image on root, published as
+# <agent>-stock:<arch>-root and indexed as <agent>-stock:root. brig boots a
+# plain container image, and a rootless brig install needs the guest on root
+# (see the account note in the build job). The bunny bootable image and the
+# uid 501 and 1000 stock images are still built by `make build` and
+# `make stock` locally; CI no longer builds or publishes them.
+#
 # Both architectures are built: arm64 for hull on Apple Silicon, amd64 for
-# urunc on Linux. Both currently boot on the kernel bunny bundles.
+# urunc on Linux.
 #
 # Guest kernels are built and published by `Build kernel`, not here -- they
 # change with the setup they boot on, which is rare, while these images change
@@ -49,10 +56,6 @@ on:
         default: all
       push:
         description: "Publish to ghcr.io/brig-sh"
-        type: boolean
-        default: false
-      bootable:
-        description: "Also build the bunny bootable images"
         type: boolean
         default: false
       claude_version:
@@ -483,295 +486,63 @@ jobs:
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           crane auth login ghcr.io -u "${{ github.actor }}" -p "${{ github.token }}"
 
-      # Builds the bunny base, compiles urunit and urunit-agent from their
-      # public sources, and overlays them. `check` then asserts the result is
-      # actually bootable -- kernel, urunc metadata, both guest binaries -- and
-      # that the agent CLI runs as the image's unprivileged user. That check is
-      # the gate: a broken image fails here rather than at someone's boot.
-      # The bunny bootable image: opt-in for now.
+      # The stock image on root, for a rootless brig install. rootlesskit maps
+      # container uid 0 to the invoking user and 1..65536 to that user's subuid
+      # range. A guest on uid 501 or 1000 therefore lands on a host id that
+      # owns nothing: the monitor cannot open /dev/kvm and the guest cannot
+      # write the workspace that is its own home. A guest on root is the
+      # invoking user, and what it writes arrives owned by that user.
       #
-      # brig boots a plain container image through genericBoot -- its own
-      # claude-code profile points at claude-code-stock -- so the stock image
-      # is what the runtime actually needs, and it is the one this repo can
-      # parameterise at all: bunny ignores --build-arg. Building the bootable
-      # variant on every push spends most of the matrix on the artefact nobody
-      # pulls, so it moves behind a dispatch input until that changes.
-      - name: Build and check ${{ matrix.image }}
-        if: github.event_name == 'workflow_dispatch' && inputs.bootable
+      # `make stock` builds agent-base first, then the agent's Dockerfile with
+      # bunny's #syntax line stripped. AGENT_UID travels with the account so
+      # check-stock's uid assertion covers it.
+      - name: Build and check ${{ matrix.image }}-stock (root)
         run: |
           set -euo pipefail
-          echo "IMAGE_REF=$REGISTRY/${{ matrix.image }}:${{ matrix.arch }}" >> "$GITHUB_ENV"
-          make -C "images/${{ matrix.image }}" build check \
-            PLATFORM="linux/${{ matrix.arch }}" \
-            IMAGE="$REGISTRY/${{ matrix.image }}:${{ matrix.arch }}" \
-            REVISION="$GITHUB_SHA"
-
-      - name: Push ${{ matrix.image }}
-        if: >-
-          github.event_name == 'workflow_dispatch' && inputs.bootable &&
-          steps.mode.outputs.publish == 'true'
-        run: |
-          set -euo pipefail
-          make -C "images/${{ matrix.image }}" push IMAGE="$IMAGE_REF"
-          # A per-commit alias next to the moving per-arch tag, so a consumer
-          # can pin a build without copying a digest by hand. Note it is an
-          # ordinary GHCR tag and therefore mutable like any other -- it is an
-          # alias, not a guarantee; only the digest is immutable.
-          crane tag "$IMAGE_REF" "${{ matrix.arch }}-${GITHUB_SHA::7}"
-
-          # Resolve through the per-commit alias, not through the moving
-          # per-arch tag. `crane digest "$IMAGE_REF"` asked the registry what
-          # :arm64 points at *now*, which is a different question from "what
-          # did this job just push": a concurrent publish between the push and
-          # this line, and the digest signed below is somebody else's build.
-          # The alias was set from this job's own push one line ago.
-          DIGEST="$(crane digest "$REGISTRY/${{ matrix.image }}:${{ matrix.arch }}-${GITHUB_SHA::7}")"
-          echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
-          echo "published $IMAGE_REF@$DIGEST"
-
-      # Sign the digest, never the tag: a tag can be moved to another image
-      # afterwards and the signature would follow it. Keyless -- the
-      # certificate binds this workflow's OIDC identity, and the signature
-      # lands in Sigstore's transparency log.
-      - name: Sign ${{ matrix.image }}
-        if: >-
-          github.event_name == 'workflow_dispatch' && inputs.bootable &&
-          steps.mode.outputs.publish == 'true'
-        run: .github/scripts/retry.sh cosign sign --yes "$IMAGE_REF@$DIGEST"
-
-      # SBOM over what was actually published, read back from the registry
-      # rather than from the local build, then attached as a signed
-      # attestation on the same digest.
-      - name: Attest SBOM for ${{ matrix.image }}
-        if: >-
-          github.event_name == 'workflow_dispatch' && inputs.bootable &&
-          steps.mode.outputs.publish == 'true'
-        run: |
-          set -euo pipefail
-          syft "$IMAGE_REF@$DIGEST" -o spdx-json > sbom.spdx.json
-          .github/scripts/retry.sh cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$IMAGE_REF@$DIGEST"
-
-      # Verify from the outside, in the same run: if this fails, the artifact
-      # is not usable by the verification instructions we publish.
-      - name: Verify signature and attestation
-        if: >-
-          github.event_name == 'workflow_dispatch' && inputs.bootable &&
-          steps.mode.outputs.publish == 'true'
-        run: |
-          set -euo pipefail
-          .github/scripts/retry.sh cosign verify \
-            --certificate-identity-regexp "$COSIGN_IDENTITY" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            "$IMAGE_REF@$DIGEST" > /dev/null
-          .github/scripts/retry.sh cosign verify-attestation --type spdxjson \
-            --certificate-identity-regexp "$COSIGN_IDENTITY" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            "$IMAGE_REF@$DIGEST" > /dev/null
-          echo "verified $IMAGE_REF@$DIGEST"
-
-      # The stock variant: the same Dockerfile with bunny's `#syntax` line
-      # stripped, so it produces an ordinary container image -- no guest
-      # kernel, no urunit, no urunc.json. Built in this job rather than its own
-      # so both variants provably come from one Dockerfile, one commit, one
-      # runner and one resolution of the ubuntu:24.04 base. Two jobs could
-      # silently disagree about any of those.
-      - name: Build and check ${{ matrix.image }}-stock
-        run: |
-          set -euo pipefail
-          echo "STOCK_REF=$REGISTRY/${{ matrix.image }}-stock:${{ matrix.arch }}" >> "$GITHUB_ENV"
+          ref="$REGISTRY/${{ matrix.image }}-stock:${{ matrix.arch }}-root"
+          echo "STOCK_REF=$ref" >> "$GITHUB_ENV"
           make -C "images/${{ matrix.image }}" stock check-stock \
             PLATFORM="linux/${{ matrix.arch }}" \
-            STOCK_IMAGE="$REGISTRY/${{ matrix.image }}-stock:${{ matrix.arch }}" \
-            REVISION="$GITHUB_SHA"
+            AGENT_USER=root AGENT_HOME=/root AGENT_UID=0 \
+            STOCK_IMAGE="$ref" REVISION="$GITHUB_SHA"
 
-      - name: Push ${{ matrix.image }}-stock
+      - name: Publish, sign and attest ${{ matrix.image }}-stock (root)
         if: steps.mode.outputs.publish == 'true'
         run: |
           set -euo pipefail
           make -C "images/${{ matrix.image }}" push-stock STOCK_IMAGE="$STOCK_REF"
-          crane tag "$STOCK_REF" "${{ matrix.arch }}-${GITHUB_SHA::7}"
-          STOCK_DIGEST="$(crane digest "$STOCK_REF")"
-          echo "STOCK_DIGEST=$STOCK_DIGEST" >> "$GITHUB_ENV"
-          echo "published $STOCK_REF@$STOCK_DIGEST"
-
-      - name: Sign and attest ${{ matrix.image }}-stock
-        if: steps.mode.outputs.publish == 'true'
-        run: |
-          set -euo pipefail
-          .github/scripts/retry.sh cosign sign --yes "$STOCK_REF@$STOCK_DIGEST"
-          syft "$STOCK_REF@$STOCK_DIGEST" -o spdx-json > sbom-stock.spdx.json
+          repo="${STOCK_REF%:*}"
+          alias="${{ matrix.arch }}-root-${GITHUB_SHA::7}"
+          crane tag "$STOCK_REF" "$alias"
+          digest="$(crane digest "$repo:$alias")"
+          .github/scripts/retry.sh cosign sign --yes "$repo@$digest"
+          syft "$repo@$digest" -o spdx-json > sbom-stock-root.spdx.json
           .github/scripts/retry.sh cosign attest --yes --type spdxjson \
-            --predicate sbom-stock.spdx.json "$STOCK_REF@$STOCK_DIGEST"
+            --predicate sbom-stock-root.spdx.json "$repo@$digest"
           .github/scripts/retry.sh cosign verify \
             --certificate-identity-regexp "$COSIGN_IDENTITY" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            "$STOCK_REF@$STOCK_DIGEST" > /dev/null
-          echo "verified $STOCK_REF@$STOCK_DIGEST"
-
-      # The uid variants, for a host whose first human user is not macOS's 501.
-      #
-      # This is not cosmetic and it is not fixable at boot. hull resolves the
-      # image's configured user against the image's own /etc/passwd and hands
-      # the pair to the VMM as --fs-uid/--fs-gid, and that is what the shared
-      # home is presented as inside the guest. Build the agent on a uid the
-      # host does not have and every shared file arrives owned by somebody
-      # else; build it on no user at all and the share arrives owned by root,
-      # where the agent cannot create anything at the top of its own home and
-      # cannot repair it either -- chown on a virtiofs mount root is EINVAL.
-      #
-      # Stock only, and that is a limitation rather than a preference. bunny,
-      # the frontend the bootable variant is built with, ignores --build-arg:
-      # `make bunny AGENT_UID=1000` yields a healthy image still on 501. So a
-      # bootable uid tag would be a mislabelled image, and `check`'s assert_uid
-      # now refuses to produce one rather than letting it reach a registry.
-      # Giving the bootable variant a uid means retargeting the account in the
-      # overlay, the same way the kernel is swapped there; that is a separate
-      # change.
-      #
-      # Extra tags on the existing package rather than a package of its own,
-      # deliberately: a new GHCR package is created private, and making one
-      # public is a web-UI action nobody can do from here. A new tag inherits
-      # the visibility the package already has, so this publishes something
-      # people can actually pull.
-      #
-      # Which uids an image gets is the image's own answer (ALT_UIDS in its
-      # Makefile, read through `make alt-uids`), not a list kept here. An image
-      # whose Dockerfile cannot take a different uid prints nothing and this
-      # loop runs zero times for it.
-      - name: Build, check and publish the uid variants
-        env:
-          PUBLISH: ${{ steps.mode.outputs.publish }}
-          IMAGE_NAME: ${{ matrix.image }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          ALT_UIDS="$(make -C "images/$IMAGE_NAME" --no-print-directory alt-uids)"
-          if [ -z "$ALT_UIDS" ]; then
-            echo "no uid variants for $IMAGE_NAME"
-            exit 0
-          fi
-
-          for uid in $ALT_UIDS; do
-            ref="$REGISTRY/$IMAGE_NAME-stock:$ARCH-uid$uid"
-
-            make -C "images/$IMAGE_NAME" stock check-stock \
-              PLATFORM="linux/$ARCH" AGENT_UID="$uid" \
-              STOCK_IMAGE="$ref" REVISION="$GITHUB_SHA"
-
-            # On a pull request the build and the check are the whole point;
-            # nothing below runs there.
-            [ "$PUBLISH" = "true" ] || continue
-
-            make -C "images/$IMAGE_NAME" push-stock STOCK_IMAGE="$ref"
-
-            # Resolve the digest through the per-commit alias this job just
-            # set, not through the moving tag, for the reason spelled out
-            # above the default variant's push.
-            repo="${ref%:*}"
-            alias="$ARCH-uid$uid-${GITHUB_SHA::7}"
-            crane tag "$ref" "$alias"
-            digest="$(crane digest "$repo:$alias")"
-
-            sbom="sbom-stock-uid$uid.spdx.json"
-            .github/scripts/retry.sh cosign sign --yes "$repo@$digest"
-            syft "$repo@$digest" -o spdx-json > "$sbom"
-            .github/scripts/retry.sh cosign attest --yes --type spdxjson \
-              --predicate "$sbom" "$repo@$digest"
-            .github/scripts/retry.sh cosign verify \
-              --certificate-identity-regexp "$COSIGN_IDENTITY" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              "$repo@$digest" > /dev/null
-            echo "published and verified $ref@$digest"
-          done
-
-      - name: Summary
-        if: steps.mode.outputs.publish == 'true'
-        run: |
+            "$repo@$digest" > /dev/null
+          .github/scripts/retry.sh cosign verify-attestation --type spdxjson \
+            --certificate-identity-regexp "$COSIGN_IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$repo@$digest" > /dev/null
           {
             echo "### ${{ matrix.image }} (${{ matrix.arch }})"
             echo
             echo '```'
-            echo "$STOCK_REF@$STOCK_DIGEST"
-            # The bootable image is opt-in, so it may not have been built.
-            if [ -n "${IMAGE_REF:-}" ] && [ -n "${DIGEST:-}" ]; then
-              echo "$IMAGE_REF@$DIGEST"
-              echo "$REGISTRY/${{ matrix.image }}:${{ matrix.arch }}-${GITHUB_SHA::7}"
-            fi
+            echo "$STOCK_REF@$digest"
+            echo "$repo:$alias"
             echo '```'
             echo
             echo "signed (keyless) and SBOM-attested."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # The account variants, for a rootless brig install.
-      #
-      # rootlesskit maps container uid 0 to the invoking user and 1..65536 to
-      # that user's subuid range. A guest on uid 1000 therefore lands on a host
-      # id that owns nothing: the monitor cannot open /dev/kvm and the guest
-      # cannot write the workspace that is its own home. A guest on root is the
-      # invoking user, and what it writes arrives owned by that user.
-      #
-      # Same shape as the uid variants above, and stock-only for the same
-      # reason: bunny ignores --build-arg, so the bootable image cannot be
-      # built on another account. AGENT_UID travels with the account so
-      # check-stock's own uid assertion covers it.
-      - name: Build, check and publish the account variants
-        env:
-          PUBLISH: ${{ steps.mode.outputs.publish }}
-          IMAGE_NAME: ${{ matrix.image }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          ALT_USERS="$(make -C "images/$IMAGE_NAME" --no-print-directory alt-users)"
-          if [ -z "$ALT_USERS" ]; then
-            echo "no account variants for $IMAGE_NAME"
-            exit 0
-          fi
-
-          for user in $ALT_USERS; do
-            case "$user" in
-              root) uid=0; home=/root ;;
-              *)    echo "no uid/home known for account '$user'"; exit 1 ;;
-            esac
-            ref="$REGISTRY/$IMAGE_NAME-stock:$ARCH-$user"
-
-            make -C "images/$IMAGE_NAME" stock check-stock \
-              PLATFORM="linux/$ARCH" \
-              AGENT_USER="$user" AGENT_HOME="$home" AGENT_UID="$uid" \
-              STOCK_IMAGE="$ref" REVISION="$GITHUB_SHA"
-
-            [ "$PUBLISH" = "true" ] || continue
-
-            make -C "images/$IMAGE_NAME" push-stock STOCK_IMAGE="$ref"
-
-            repo="${ref%:*}"
-            alias="$ARCH-$user-${GITHUB_SHA::7}"
-            crane tag "$ref" "$alias"
-            digest="$(crane digest "$repo:$alias")"
-
-            sbom="sbom-stock-$user.spdx.json"
-            .github/scripts/retry.sh cosign sign --yes "$repo@$digest"
-            syft "$repo@$digest" -o spdx-json > "$sbom"
-            .github/scripts/retry.sh cosign attest --yes --type spdxjson \
-              --predicate "$sbom" "$repo@$digest"
-            echo "published $repo@$digest ($user)"
-          done
-
-  # Stitch the two per-arch tags into a multi-arch index under :latest, so a
-  # plain `docker pull ghcr.io/brig-sh/<agent>` resolves to the right one. This
-  # matters more here than for an ordinary image: each arch bundles a different
-  # guest kernel, so pulling the wrong one does not merely run slowly, it does
-  # not boot.
-  #
-  # The index gets signed too. It gets no SBOM of its own -- the per-arch
-  # digests carry those, and that is where the packages actually live.
   manifest:
     name: ${{ matrix.image }} (index)
     needs: [select, build]
-    # This job indexes the stock package and its variants as well as the
-    # bootable one, so it is not opt-in with the bootable build. Making it so
-    # left -stock:latest pointing at whatever it pointed at before, which is
-    # the tag consumers actually pull. Only the bootable index inside is
-    # conditional now.
+    # Stitches the two per-arch root images into <agent>-stock:root, so a
+    # profile does not have to name an architecture.
     if: >-
       needs.select.outputs.images != '[]' &&
       (github.event_name == 'push' ||
@@ -821,19 +592,10 @@ jobs:
         if: steps.mode.outputs.publish == 'true'
         run: crane auth login ghcr.io -u "${{ github.actor }}" -p "${{ github.token }}"
 
-      # One index per variant, and one more per uid the image also publishes
-      # under. Assembled the same way, so this is a loop rather than four
-      # near-identical blocks.
-      #
-      # The uid indexes are tagged `:uid<n>` rather than `:latest`, so
-      # `:latest` keeps meaning the default build and nothing a consumer
-      # already pulls changes underneath them. Which uids exist is the image's
-      # own answer, read the same way the build job reads it.
-      - name: Assemble and sign the indexes
+      - name: Assemble and sign the index
         if: steps.mode.outputs.publish == 'true'
         env:
           IMAGE_NAME: ${{ matrix.image }}
-          BOOTABLE: ${{ github.event_name == 'workflow_dispatch' && inputs.bootable }}
         run: |
           set -euo pipefail
 
@@ -852,24 +614,4 @@ jobs:
             crane manifest "$ref:$tag" | jq -r '.manifests[] | "  \(.platform.os)/\(.platform.architecture) \(.digest)"'
           }
 
-          # The bootable package only has per-arch tags to stitch when the
-          # bootable build ran, which is opt-in.
-          if [ "$BOOTABLE" = "true" ]; then
-            index "$REGISTRY/$IMAGE_NAME" latest ""
-          fi
-          index "$REGISTRY/$IMAGE_NAME-stock" latest ""
-
-          # The uid and account variants are published for the stock package
-          # only; see the bunny note in the build job. Both get an index for the
-          # same reason :latest does: without one a consumer has to name an
-          # architecture, and a profile that names one stops working on the
-          # other machine.
-          ALT_UIDS="$(make -C "images/$IMAGE_NAME" --no-print-directory alt-uids)"
-          for uid in $ALT_UIDS; do
-            index "$REGISTRY/$IMAGE_NAME-stock" "uid$uid" "-uid$uid"
-          done
-
-          ALT_USERS="$(make -C "images/$IMAGE_NAME" --no-print-directory alt-users)"
-          for user in $ALT_USERS; do
-            index "$REGISTRY/$IMAGE_NAME-stock" "$user" "-$user"
-          done
+          index "$REGISTRY/$IMAGE_NAME-stock" root "-root"

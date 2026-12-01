@@ -88,7 +88,9 @@ same sudoers rule.
 
 ### Two variants of each
 
-Each agent is published twice, from the same Dockerfile:
+Each agent has two variants, built from the same Dockerfile. CI builds and
+publishes only the stock variant, on root; see [Architectures](#architectures).
+The bootable variant is built locally with `make build`.
 
 | | Image | What it is |
 | --- | --- | --- |
@@ -111,7 +113,7 @@ quietly kept a 50MB kernel would still run fine under docker and nobody would
 notice.
 
 ```bash
-docker run --rm -it ghcr.io/brig-sh/codex-stock codex --version
+docker run --rm -it ghcr.io/brig-sh/codex-stock:root codex --version
 ```
 
 ### Cursor
@@ -128,7 +130,7 @@ fetches the CLI straight from Cursor and never touches our registry.
 ## Pulling and verifying
 
 ```bash
-docker pull ghcr.io/brig-sh/claude-code
+docker pull ghcr.io/brig-sh/claude-code-stock:root
 ```
 
 Everything we publish is signed with keyless cosign. There is no key to
@@ -141,7 +143,7 @@ cosign verify \
   --certificate-identity-regexp \
     '^https://github\.com/brig-sh/community-images/\.github/workflows/build-images\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/brig-sh/claude-code
+  ghcr.io/brig-sh/claude-code-stock:root
 ```
 
 That command is the interesting one. It does not ask "was this signed?" -- it
@@ -164,28 +166,32 @@ cosign verify-attestation --type spdxjson \
   --certificate-identity-regexp \
     '^https://github\.com/brig-sh/community-images/\.github/workflows/build-images\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/brig-sh/claude-code \
+  ghcr.io/brig-sh/claude-code-stock:root \
   | jq -r '.payload | @base64d | fromjson | .predicate.name'
 ```
 
 ## Architectures
 
-Every image is published for both arm64 and amd64: arm64 for brig on Apple
-Silicon, amd64 for urunc on Linux.
+CI publishes one image per agent, the stock variant on root, for both arm64
+and amd64: arm64 for brig on Apple Silicon, amd64 for urunc on Linux.
 
-| Tag | What it is |
+| Tag on `<agent>-stock` | What it is |
 | --- | --- |
-| `:latest` | multi-arch index, resolves to the right one |
-| `:arm64`, `:amd64` | the per-arch images |
-| `:arm64-<short-sha>`, `:amd64-<short-sha>` | immutable, for pinning a build |
-| `:uid1000` | `claude-code-stock` only: the same image with the agent on uid 1000 |
-| `:arm64-uid1000`, `:amd64-uid1000` | the per-arch uid-1000 images |
-| `:root` | stock only: the same image ending on `root` in `/root` |
-| `:arm64-root`, `:amd64-root` | the per-arch root images |
+| `:root` | multi-arch index, resolves to the right one |
+| `:arm64-root`, `:amd64-root` | the per-arch images |
+| `:arm64-root-<short-sha>`, `:amd64-root-<short-sha>` | immutable, for pinning a build |
 
-The default images put the agent on uid 501, the first human user on macOS, so
+`ghcr.io/brig-sh/agent-base` is published the same way, as `:latest`,
+`:arm64` and `:amd64`.
+
+Tags CI published before (`:latest` and `:uid1000` on the stock package, and
+the bootable `<agent>` package) are still in the registry, but nothing updates
+them any more. Build those variants locally: `make stock`, `make stock
+AGENT_UID=1000` and `make build`.
+
+A local build puts the agent on uid 501, the first human user on macOS, so
 that a file it writes to a shared directory comes back owned by you. On a Linux
-host that user is 1000, and `:uid1000` is the same image built for it.
+host that user is 1000, so build with `AGENT_UID=1000`.
 
 This is not a preference. hull resolves the image's configured user against the
 image's own `/etc/passwd` and hands the pair to the VMM as `--fs-uid`/
@@ -195,14 +201,13 @@ by somebody else; run one with no user configured at all and the share arrives
 owned by root, where the agent cannot create anything at the top of its own home
 and cannot repair it either -- `chown` on a virtiofs mount root returns EINVAL.
 
-The uid tags exist on the stock package only. bunny ignores `--build-arg`, so
-the bootable variant cannot be built for a different uid; `make check` asserts
-the uid now rather than letting a mislabelled image be published.
+Only the stock build can take another uid. bunny ignores `--build-arg`, so the
+bootable variant stays on 501, and `make check` fails on a bootable image built
+with another `AGENT_UID`.
 
 [`claude-ubuntu`](images/claude-ubuntu) is the way around that: it creates no
 user and runs as the `ubuntu` account the base already puts on 1000:1000, so
 it reads no build argument and both its variants are on 1000 by construction.
-Its images carry no uid tag because there is only one uid to have.
 
 A rootless brig install wants the opposite. rootlesskit maps container uid 0
 to the invoking user and everything above it to a subuid, so a guest on 501 or
@@ -212,8 +217,8 @@ the guest back on the invoking user and makes the files it writes that user's.
 
 Every published agent has one. It is a multi-arch index like `:latest`, so a
 single profile works on either machine, and the per-arch `-stock:<arch>-root`
-tags stay for pinning. Use the plain image on a root install and the root tag
-on a rootless one.
+tags stay for pinning. On a root install, build the plain image locally with
+`make stock`.
 
 A profile for a root image names the home it ends on, because brig derives the
 guest account from the last element of `guestHome`:
@@ -296,7 +301,6 @@ unprivileged user. Useful knobs, all overridable on the command line:
 | `IMAGE` | `ghcr.io/brig-sh/<agent>:<arch>` | Tag to build |
 | `PLATFORM` | `linux/arm64` | Build platform (`linux/amd64` also builds the guest kernel) |
 | `AGENT_UID` | `501` | uid of the in-guest user (`1000` for a Linux host) |
-| `ALT_UIDS` | (empty) | extra uids CI also publishes this image under |
 | `CLI_VERSION` | (empty) | agent CLI release for an image that names its ARG in `CLI_VERSION_ARG` (the Claude images: `CLAUDE_VERSION`); empty keeps the Dockerfile's default |
 | `URUNC_SRC` / `URUNIT_SRC` | cloned into `dist/src` | Guest init checkouts |
 

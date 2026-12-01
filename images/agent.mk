@@ -67,27 +67,6 @@ STOCK_IMAGE ?= $(REGISTRY)/$(AGENT)-stock:$(TAG)
 # chown on a virtiofs mount root returns EINVAL.
 AGENT_UID   ?= 501
 
-# The other uids this image is also published under, space separated, on top
-# of the AGENT_UID default. `make alt-uids` is what CI reads to decide which
-# extra builds a given image gets, so this is per-image rather than a list in
-# the workflow: an image whose Dockerfile cannot take a different uid leaves it
-# empty and CI builds nothing extra for it.
-#
-# Every image that creates its account with ../agent-base/add-agent-user can
-# take 1000. The helper takes over the `ubuntu` account that ubuntu:24.04
-# already has there.
-ALT_UIDS    ?=
-
-# Extra accounts to publish the stock image on, as `-stock:<arch>-<user>`. A
-# rootless brig install needs one on root: rootlesskit maps container uid 0 to
-# the invoking user, so a root guest is that user -- it opens /dev/kvm and owns
-# the workspace, and what it writes arrives owned by that user. A guest on 1000
-# lands on a subuid that owns neither.
-#
-# Stock only, for the same reason the uid variants are: bunny ignores
-# --build-arg, so a bootable image on another account cannot be built this way.
-ALT_USERS   ?=
-
 # What an unset account means is the image's business, not this file's: an
 # image that names one here overrides its Dockerfile's default, and one that
 # leaves these alone keeps it.
@@ -229,7 +208,7 @@ urunc_src   = $(if $(URUNC_SRC),$(abspath $(URUNC_SRC)),$(CURDIR)/$(BUILD_DIR)/s
 urunit_src  = $(if $(URUNIT_SRC),$(abspath $(URUNIT_SRC)),$(CURDIR)/$(BUILD_DIR)/src/urunit)
 
 .PHONY: all build sources agent-base bunny binaries overlay check push clean \
-        stock check-stock push-stock alt-uids alt-users
+        stock check-stock push-stock
 
 all: build check push
 
@@ -413,15 +392,6 @@ push-stock:
 	docker save $(STOCK_IMAGE) -o $(BUILD_DIR)/stock.tar
 	crane push $(BUILD_DIR)/stock.tar $(STOCK_IMAGE)
 	rm -f $(BUILD_DIR)/stock.tar
-
-# What CI loops over to build this image's extra uids. Prints nothing when
-# there are none, so a `for` over it runs zero times rather than once on an
-# empty word.
-alt-uids:
-	@echo $(ALT_UIDS)
-
-alt-users:
-	@echo $(ALT_USERS)
 
 clean:
 	rm -rf $(BUILD_DIR)
