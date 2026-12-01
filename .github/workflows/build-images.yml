@@ -278,14 +278,18 @@ jobs:
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "building: $IMAGES (agent-base: $BASE)"
 
-  # Publish agent-base, the shared base under every agent image. The agent jobs
-  # do not wait for it: agent.mk builds the base locally before each agent, so
-  # an agent image always sits on the base from the same commit. This job only
-  # publishes that base for people building their own image on it.
+  # Build agent-base once per arch and hand it to the agent jobs as an
+  # artifact. Each agent job loads it and builds on it with
+  # AGENT_BASE_PREBUILT=1, so the base is built twice per run, not once per
+  # agent and arch. An artifact also works for a pull request from a fork,
+  # which cannot push to ghcr.
+  #
+  # The job ends at the upload, because every agent job waits for it.
+  # Publishing to ghcr happens in base-publish, from the same artifact.
   base:
     name: agent-base (${{ matrix.arch }})
     needs: select
-    if: needs.select.outputs.base == 'true'
+    if: needs.select.outputs.images != '[]' || needs.select.outputs.base == 'true'
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
@@ -293,9 +297,59 @@ jobs:
         arch: [arm64, amd64]
     env:
       REF: ghcr.io/brig-sh/agent-base:${{ matrix.arch }}
-      PUBLISH: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.push) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Build and check agent-base
+        run: |
+          set -euo pipefail
+          make -C images/agent-base build check \
+            PLATFORM="linux/${{ matrix.arch }}" \
+            BASE_IMAGE="$REF" REVISION="$GITHUB_SHA"
+
+      # Both tags go into the tar. The agent jobs need the AGENT_BASE name the
+      # Dockerfiles start FROM; base-publish pushes the per-arch tag. zstd here
+      # and no zip compression in the upload: the tar is already compressed.
+      - name: Save agent-base
+        run: |
+          set -euo pipefail
+          docker save "$REF" ghcr.io/brig-sh/agent-base:latest \
+            | zstd -T0 -3 -q -o agent-base.tar.zst
+          ls -lh agent-base.tar.zst
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-base-${{ matrix.arch }}
+          path: agent-base.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  # Publish agent-base when it changed (outputs.base), on the runs that
+  # publish. It pushes the artifact the agents were built on.
+  base-publish:
+    name: agent-base publish (${{ matrix.arch }})
+    needs: [select, base]
+    if: >-
+      needs.select.outputs.base == 'true' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.push))
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    env:
+      REF: ghcr.io/brig-sh/agent-base:${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-base-${{ matrix.arch }}
+
+      - name: Load agent-base
+        run: zstd -dc agent-base.tar.zst | docker load
 
       - name: Install crane, cosign and syft
         run: |
@@ -319,15 +373,7 @@ jobs:
             --url "$sy/syft_${SYFT_VERSION}_linux_${parch}.tar.gz" \
             --checksums "$sy/syft_${SYFT_VERSION}_checksums.txt"
 
-      - name: Build and check agent-base
-        run: |
-          set -euo pipefail
-          make -C images/agent-base build check \
-            PLATFORM="linux/${{ matrix.arch }}" \
-            BASE_IMAGE="$REF" REVISION="$GITHUB_SHA"
-
       - name: Publish, sign and attest agent-base
-        if: env.PUBLISH == 'true'
         run: |
           set -euo pipefail
           crane auth login ghcr.io -u "${{ github.actor }}" -p "${{ github.token }}"
@@ -348,7 +394,7 @@ jobs:
 
   base-index:
     name: agent-base (index)
-    needs: [select, base]
+    needs: [select, base-publish]
     if: >-
       needs.select.outputs.base == 'true' &&
       (github.event_name == 'push' ||
@@ -386,7 +432,7 @@ jobs:
 
   build:
     name: ${{ matrix.image }} (${{ matrix.arch }})
-    needs: select
+    needs: [select, base]
     if: needs.select.outputs.images != '[]'
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     strategy:
@@ -493,15 +539,27 @@ jobs:
       # write the workspace that is its own home. A guest on root is the
       # invoking user, and what it writes arrives owned by that user.
       #
-      # `make stock` builds agent-base first, then the agent's Dockerfile with
-      # bunny's #syntax line stripped. AGENT_UID travels with the account so
-      # check-stock's uid assertion covers it.
+      # The agent-base the base job built for this arch. Every agent job of
+      # this run builds on the same image.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-base-${{ matrix.arch }}
+
+      - name: Load agent-base
+        run: zstd -dc agent-base.tar.zst | docker load
+
+      # `make stock` builds the agent's Dockerfile with bunny's #syntax line
+      # stripped. AGENT_BASE_PREBUILT=1 makes it use the loaded agent-base
+      # instead of building its own, and check-stock asserts the image sits on
+      # that base. AGENT_UID travels with the account so check-stock's uid
+      # assertion covers it.
       - name: Build and check ${{ matrix.image }}-stock (root)
         run: |
           set -euo pipefail
           ref="$REGISTRY/${{ matrix.image }}-stock:${{ matrix.arch }}-root"
           echo "STOCK_REF=$ref" >> "$GITHUB_ENV"
           make -C "images/${{ matrix.image }}" stock check-stock \
+            AGENT_BASE_PREBUILT=1 \
             PLATFORM="linux/${{ matrix.arch }}" \
             AGENT_USER=root AGENT_HOME=/root AGENT_UID=0 \
             STOCK_IMAGE="$ref" REVISION="$GITHUB_SHA"

@@ -216,9 +216,24 @@ build: agent-base bunny binaries overlay
 
 # The shared base, built for PLATFORM and tagged as AGENT_BASE. Cached after
 # the first build, so running it before every agent build costs seconds.
+#
+# AGENT_BASE_PREBUILT=1 skips the build and uses an AGENT_BASE already in the
+# local image store. CI sets it: the base job builds the base once per arch
+# and hands it to every agent job as an artifact, which they `docker load`.
+# The image must match PLATFORM, and assert_on_base still checks the result.
+AGENT_BASE_PREBUILT ?=
+
 agent-base:
+ifneq ($(AGENT_BASE_PREBUILT),)
+	@arch="$$(docker image inspect -f '{{.Os}}/{{.Architecture}}' $(AGENT_BASE) 2>/dev/null)" \
+		|| { echo "AGENT_BASE_PREBUILT is set, but $(AGENT_BASE) is not loaded"; exit 1; }; \
+	[ "$$arch" = "$(PLATFORM)" ] \
+		|| { echo "$(AGENT_BASE) is $$arch, not $(PLATFORM)"; exit 1; }; \
+	echo "using prebuilt $(AGENT_BASE) ($$arch)"
+else
 	$(MAKE) -C ../agent-base build \
 		PLATFORM=$(PLATFORM) REVISION=$(REVISION) AGENT_BASE=$(AGENT_BASE)
+endif
 
 # 0. guest-init sources, unless the caller pointed at their own checkouts.
 #
