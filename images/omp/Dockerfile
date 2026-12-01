@@ -109,19 +109,35 @@ RUN if [ "${AGENT_USER}" = root ]; then \
      && chmod 0440 /etc/sudoers.d/omp; \
     fi
 
-# Install the pinned glibc release, checking the vendor-published SHA-256.
+# Install the pinned glibc release, checking it against a hash pinned here.
+#
+# The release publishes SHA256SUMS.txt beside the asset, and checking against
+# it was the previous step. That catches a corrupted or truncated download and
+# nothing else: the checksum file comes from the same place as the binary, so
+# an asset re-uploaded under the same v19.0.1 tag arrives with a
+# SHA256SUMS.txt that matches it. These two hashes are the bytes this
+# repository reviewed, and a version bump shows them beside the version they
+# belong to -- three lines, and no way to ship a build the diff does not show.
+#
+# Bump all three together, resolving them from the release you mean:
+#   curl -fsSL https://github.com/can1357/oh-my-pi/releases/download/v19.0.1/SHA256SUMS.txt
 ARG OMP_VERSION=19.0.1
+ARG OMP_SHA256_ARM64=237ede0f4994d61f523802c4cf562d4e48bae74c188add792d06d051b907cecf
+ARG OMP_SHA256_AMD64=6ceef04430851bb1050c6fda3af467412eb44a11df0a6ff8121fe601013c5415
 RUN arch="$(dpkg --print-architecture)" \
  && case "$arch" in \
-      arm64) asset=omp-linux-arm64 ;; \
-      amd64) asset=omp-linux-x64 ;; \
+      arm64) asset=omp-linux-arm64; want="$OMP_SHA256_ARM64" ;; \
+      amd64) asset=omp-linux-x64;   want="$OMP_SHA256_AMD64" ;; \
       *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
     esac \
+ && if ! printf '%s\n' "$want" | grep -Eq '^[0-9a-f]{64}$'; then \
+      echo "no sha256 pinned for $arch: set OMP_SHA256_ARM64 and OMP_SHA256_AMD64 beside OMP_VERSION" >&2; \
+      exit 1; \
+    fi \
  && url="https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}" \
  && mkdir /tmp/omp-release && cd /tmp/omp-release \
- && curl -fsSL -O "$url/$asset" -O "$url/SHA256SUMS.txt" \
- && awk -v asset="$asset" '$2 == asset { print; matches++ } END { if (matches != 1) exit 1 }' SHA256SUMS.txt > checksum \
- && sha256sum -c checksum \
+ && curl -fsSL -O "$url/$asset" \
+ && echo "$want  $asset" | sha256sum -c - \
  && install -m 0755 "$asset" /usr/local/bin/omp \
  && install -d /usr/share/doc/omp \
  && curl -fsSL -o /usr/share/doc/omp/LICENSE "$url/LICENSE" \
