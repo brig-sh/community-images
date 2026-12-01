@@ -11,6 +11,17 @@ The CLI is a native binary and needs no node, but the guest carries node 22
 because skills and plugins do: installing a plugin runs npm, and plenty of
 skills shell out to `node` or `npx`.
 
+Beyond the toolchain every image here carries (C, Python, Rust, `gh`), this one
+also has Go, the newest stable release at build time from go.dev, in
+`/usr/local/go`. `GO_VERSION` takes an exact version to pin it.
+
+brig drops the image's `ENV` and starts the guest with a `PATH` of its own, so
+nothing here depends on it: `go` and `gofmt` are linked into `/usr/local/bin`,
+and so is every rustup proxy, through a shim that sets `RUSTUP_HOME` and
+`CARGO_HOME`. Login shells also get both homes and `/usr/local/cargo/bin` from
+`/etc/profile.d/rust.sh`. `check-cli.sh` runs both toolchains with that `PATH`
+and nothing else.
+
 The image runs as user `claude` (uid 501 by default), and `/home/claude`
 is where brig mounts your persistent home. The CLI lives in
 `/usr/local/bin`, outside the home, so that mount cannot shadow it.
@@ -52,7 +63,8 @@ make build check
 ```
 
 `check` asserts the image has a guest kernel, its urunc metadata, both guest
-binaries, and a `claude` the unprivileged user can run.
+binaries, a `claude` the unprivileged user can run, and Rust and Go that work
+without the image's `ENV`.
 
 Tracks the current release: `CLAUDE_VERSION` defaults to `latest`, which the
 installer resolves at build time. The in-guest auto-updater is off, so an image

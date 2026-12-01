@@ -57,6 +57,7 @@ Ubuntu 24.04, the agent CLI, and enough to do real work with it:
 | C/C++ | `build-essential`, `pkg-config` |
 | Python | `python3` with `venv` and `pip` |
 | Rust | rustup under `/usr/local`, with `clippy` and `rustfmt` |
+| Go | claude-code only: the newest stable release, in `/usr/local/go` |
 | GitHub | `gh`, from GitHub's signed apt repo |
 
 Rust is the expensive one -- it roughly triples the image. If that matters more

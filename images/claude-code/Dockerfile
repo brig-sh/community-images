@@ -72,13 +72,66 @@ RUN install -m 0755 -d /usr/share/keyrings \
 #
 # a+rwX, not a+rX, because the agent runs unprivileged and rustup writes into
 # these trees whenever it adds a target or a component.
+#
+# The ENV serves docker and Kubernetes, never a guest. brig starts the guest
+# process with an environment of its own, PATH=/usr/local/sbin:/usr/local/bin:
+# /usr/sbin:/usr/bin:/sbin:/bin and no RUSTUP_HOME, so the guest finds no cargo
+# and rustup looks for its toolchains in ~/.rustup. Every rustup proxy is linked
+# into /usr/local/bin as well, through a shim that sets both homes and hands
+# over to the proxy. /etc/profile.d/rust.sh exports the same for login shells
+# and adds /usr/local/cargo/bin, where `cargo install` puts what it builds, to
+# their PATH.
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN curl -fsSL https://sh.rustup.rs \
       | sh -s -- -y --no-modify-path --profile minimal -c clippy -c rustfmt \
  && chmod -R a+rwX /usr/local/rustup /usr/local/cargo \
- && rustc --version && cargo --version && cargo clippy --version
+ && mkdir -p /usr/local/libexec \
+ && printf '%s\n' '#!/bin/sh' \
+      ': "${RUSTUP_HOME:=/usr/local/rustup}" "${CARGO_HOME:=/usr/local/cargo}"' \
+      'export RUSTUP_HOME CARGO_HOME' \
+      'exec "/usr/local/cargo/bin/${0##*/}" "$@"' \
+      > /usr/local/libexec/rustup-env \
+ && chmod 0755 /usr/local/libexec/rustup-env \
+ && for p in /usr/local/cargo/bin/*; do \
+      ln -s ../libexec/rustup-env "/usr/local/bin/${p##*/}"; \
+    done \
+ && printf '%s\n' \
+      ': "${RUSTUP_HOME:=/usr/local/rustup}" "${CARGO_HOME:=/usr/local/cargo}"' \
+      'export RUSTUP_HOME CARGO_HOME' \
+      'case ":$PATH:" in *:/usr/local/cargo/bin:*) ;; *) PATH="/usr/local/cargo/bin:$PATH" ;; esac' \
+      > /etc/profile.d/rust.sh \
+ && rustc --version && cargo --version && cargo clippy --version \
+ && env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+      sh -c 'cargo clippy --version && rustup show active-toolchain'
+
+# Go, from go.dev's own release tarball into /usr/local/go, with go and gofmt
+# linked into /usr/local/bin. The go command finds its root from its own path,
+# so it needs none of the ENV brig drops. GOPATH and the build cache stay at
+# their defaults, ~/go and ~/.cache, in the home brig persists: modules fetched
+# in one session are there in the next.
+#
+# "latest" takes the newest stable release at build time; pass an exact version
+# (1.27.4) to pin. The sha256 comes from go.dev's release index, fetched over
+# the same TLS as the tarball, and the build fails when it does not match.
+ARG GO_VERSION=latest
+RUN arch="$(dpkg --print-architecture)" \
+ && index="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all')" \
+ && if [ "${GO_VERSION}" = latest ]; then \
+      v="$(printf '%s' "$index" | jq -r '[.[] | select(.stable)][0].version')"; \
+    else \
+      v="go${GO_VERSION#go}"; \
+    fi \
+ && sha="$(printf '%s' "$index" | jq -r --arg v "$v" --arg a "$arch" \
+      '.[] | select(.version == $v) | .files[] | select(.os == "linux" and .arch == $a and .kind == "archive") | .sha256')" \
+ && [ -n "$sha" ] || { echo "go.dev lists no linux-$arch archive for $v" >&2; exit 1; } \
+ && curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/$v.linux-$arch.tar.gz" \
+ && echo "$sha  /tmp/go.tar.gz" | sha256sum -c - \
+ && tar -C /usr/local -xzf /tmp/go.tar.gz \
+ && rm /tmp/go.tar.gz \
+ && ln -s ../go/bin/go ../go/bin/gofmt /usr/local/bin/ \
+ && env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin go version
 
 # node, for the agent's own extensions rather than for the CLI itself. Skills
 # and plugins routinely shell out to node or npx -- installing a Claude Code
