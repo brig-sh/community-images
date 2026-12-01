@@ -193,9 +193,15 @@ endef
 # use, and pulls the published one when the local tag is missing or names
 # another arch. That image boots fine and carries a toolchain from another
 # commit, so this check exists to catch it.
+#
+# Each inspect is checked on its own. Make runs the recipe without -e, so a
+# failed inspect would leave an empty string, and every image starts with "".
 define assert_on_base
-	@base="$$(docker image inspect -f '{{range .RootFS.Layers}}{{.}} {{end}}' $(AGENT_BASE))"; \
-	img="$$(docker image inspect -f '{{range .RootFS.Layers}}{{.}} {{end}}' $(1))"; \
+	@base="$$(docker image inspect -f '{{range .RootFS.Layers}}{{.}} {{end}}' $(AGENT_BASE))" \
+		&& [ -n "$$base" ] \
+		|| { echo "$(AGENT_BASE) is not in the local image store"; exit 1; }; \
+	img="$$(docker image inspect -f '{{range .RootFS.Layers}}{{.}} {{end}}' $(1))" \
+		|| { echo "$(1) is not in the local image store"; exit 1; }; \
 	case "$$img" in \
 		"$$base"*) echo "ok: $(1) is built on the local $(AGENT_BASE)" ;; \
 		*) echo "$(1) is not built on the local $(AGENT_BASE)"; exit 1 ;; \
