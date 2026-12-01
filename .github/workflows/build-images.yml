@@ -437,11 +437,12 @@ jobs:
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
-      # Twelve jobs starting at once all pull the same few release assets in
-      # their first seconds, and that burst is what truncated the crane
-      # download. The installers retry now, but there is no reason to create
-      # the stampede in the first place, and nothing here is latency-critical.
-      max-parallel: 6
+      # One wave for a full run: 10 images on 2 arches. The cap was 6 because
+      # a burst of jobs pulling the same release assets once truncated the
+      # crane download. The installers retry now, and the agent jobs no
+      # longer build agent-base, so they pull far less. Most of a job is push
+      # and sign, which does not get faster with fewer jobs.
+      max-parallel: 20
       matrix:
         image: ${{ fromJSON(needs.select.outputs.images) }}
         arch: [arm64, amd64]
