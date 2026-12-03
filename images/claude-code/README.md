@@ -53,18 +53,23 @@ renamed rather than a second account beside it, which is also what puts the
 group on 1000 -- at the 501 default the group lands on 1001, because `ubuntu`
 is still holding 1000.
 
-**NOFire AI skills.** The [NOFire AI skills](https://github.com/NOFireAI/skills)
-are pre-installed as enterprise skills in `/etc/claude-code/.claude/skills/`,
-which Claude Code loads for every user and which sits outside the home brig
-mounts over. They are pinned to a commit by `NOFIRE_SKILLS_REF` in the
-Dockerfile. The skills call the NOFire AI MCP server, which is per user and
-signs in at runtime, so add it once in the guest; the home keeps it:
+**NOFire AI.** Two things come pre-installed, each pinned to a commit in the
+Dockerfile:
 
-```bash
-claude mcp add --transport http NOFireAI https://mcp.nofire.ai/mcp
-```
+- The [NOFire AI skills](https://github.com/NOFireAI/skills), as enterprise
+  skills in `/etc/claude-code/.claude/skills/`. Claude Code loads them for every
+  user, and the folder sits outside the home brig mounts over.
+- The [NOFire AI plugin](https://github.com/NOFireAI/claude-code-plugin), which
+  brings the NOFire AI MCP server (`https://mcp.nofire.ai/mcp`) and three
+  `/nofire:` skills. It is checked out under `/usr/local/share/claude-code` and
+  enabled by `/etc/claude-code/managed-settings.json`, which registers it as a
+  local marketplace. Claude Code installs it from disk, with no network, on the
+  first session. `managed-mcp.json` is avoided on purpose: it would stop users
+  from adding MCP servers of their own.
 
-Then run `/mcp`, choose `NOFireAI` and authenticate.
+The MCP server only needs sign-in. In `claude`, run `/mcp`, choose
+`plugin:nofire:nofire`, then **Authenticate**. The token lives in the home, so
+brig keeps it across boots.
 
 **Authentication.** Run `claude` and it walks you through sign-in; the resulting state lives in
 the home directory, which brig persists. No credential is baked into the image.

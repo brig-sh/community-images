@@ -217,9 +217,7 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "${CLAUDE_VERSION}" \
 # what lands here is what this repository reviewed. Bump deliberately:
 #   gh api repos/NOFireAI/skills/commits/main --jq .sha
 #
-# The skills call the NOFire AI MCP server, registered as `NOFireAI`. That is
-# per user and authenticates at runtime, so it is not baked either:
-#   claude mcp add --transport http NOFireAI https://mcp.nofire.ai/mcp
+# The skills call the NOFire AI MCP server, which the plugin below brings.
 ARG NOFIRE_SKILLS_REF=00dab77a0e6f9e81374554de2449aee3ca23ed6f
 RUN printf '%s\n' "$NOFIRE_SKILLS_REF" | grep -Eq '^[0-9a-f]{40}$' \
       || { echo "NOFIRE_SKILLS_REF must be a full commit id" >&2; exit 1; } \
@@ -234,6 +232,42 @@ RUN printf '%s\n' "$NOFIRE_SKILLS_REF" | grep -Eq '^[0-9a-f]{40}$' \
  && chmod -R u=rwX,go=rX /etc/claude-code/.claude \
  && rm -rf /tmp/nofire-skills \
  && ls /etc/claude-code/.claude/skills/*/SKILL.md
+
+# The NOFire AI plugin (github.com/NOFireAI/claude-code-plugin): the NOFire AI
+# MCP server, https://mcp.nofire.ai/mcp, plus three slash-command skills. Its
+# MCP server is the point -- the guest comes up with it configured and waiting
+# only on sign-in: `/mcp`, pick `plugin:nofire:nofire`, Authenticate.
+#
+# Not through managed-mcp.json: that file takes exclusive control of MCP, and
+# the user could no longer add servers of their own. Instead the marketplace
+# is checked out under /usr/local/share, outside the home brig mounts over,
+# and managed-settings.json registers it as a local directory marketplace and
+# enables the plugin. Claude Code installs it from disk into
+# ~/.claude/plugins, in the persisted home, at the start of the first
+# session -- no network, no git. The OAuth token lands in the home too, so a
+# sign-in survives the guest.
+#
+# Pinned by commit, same as the skills above. Bump deliberately:
+#   gh api repos/NOFireAI/claude-code-plugin/commits/main --jq .sha
+ARG NOFIRE_PLUGIN_REF=fa78d686b5d56902dbb02c987b6862a6f808dbf6
+RUN printf '%s\n' "$NOFIRE_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$' \
+      || { echo "NOFIRE_PLUGIN_REF must be a full commit id" >&2; exit 1; } \
+ && dir=/usr/local/share/claude-code/marketplaces/nofire \
+ && git init -q "$dir" \
+ && git -C "$dir" fetch -q --depth 1 \
+      https://github.com/NOFireAI/claude-code-plugin.git "$NOFIRE_PLUGIN_REF" \
+ && git -C "$dir" checkout -q FETCH_HEAD \
+ && test "$(git -C "$dir" rev-parse HEAD)" = "$NOFIRE_PLUGIN_REF" \
+ && rm -rf "$dir/.git" \
+ && chmod -R u=rwX,go=rX /usr/local/share/claude-code \
+ && jq -e '.mcpServers.nofire.url == "https://mcp.nofire.ai/mcp"' \
+      "$dir/plugins/nofire/.mcp.json" >/dev/null \
+ && jq -n --arg dir "$dir" '{ \
+      extraKnownMarketplaces: { nofire: { source: { source: "directory", path: $dir } } }, \
+      enabledPlugins: { "nofire@nofire": true } \
+    }' > /etc/claude-code/managed-settings.json \
+ && chmod 0644 /etc/claude-code/managed-settings.json \
+ && cat /etc/claude-code/managed-settings.json
 
 # No credential is baked, here or in any image in this repo. Claude Code
 # authenticates at runtime (`claude` walks you through it) and the resulting

@@ -48,3 +48,12 @@ for s in building-agent-studio-agents checking-deploy-risk-before-merge \
 	test -r "$skills/$s/SKILL.md" || fail "NOFire AI skill $s missing or unreadable in $skills"
 done
 echo "ok: $(ls -d "$skills"/*/ | wc -l | tr -d ' ') NOFire AI skills in $skills"
+
+# The NOFire AI MCP server, through the plugin managed-settings.json enables.
+# A fresh home, the way a first boot sees it: the server has to be configured
+# with nothing in ~/.claude. Offline, so the health check fails to connect;
+# the server being listed at all is what this asserts.
+guest 'cd "$HOME" && timeout 60 claude mcp list 2>&1' \
+	| grep -q '^plugin:nofire:nofire: https://mcp.nofire.ai/mcp' \
+	|| fail "NOFire AI MCP server not configured on a fresh home"
+echo "ok: NOFire AI MCP server configured, waiting on sign-in"
