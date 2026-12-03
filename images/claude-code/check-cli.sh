@@ -37,3 +37,14 @@ guest 'mkdir -p "$HOME/hello" && cd "$HOME/hello" \
 	&& test -z "$(gofmt -l .)"' \
 	|| fail "go cannot build a program on the PATH brig gives the guest"
 echo "ok: $(guest 'go version') builds offline without the image ENV"
+
+# NOFire AI's skills, where Claude Code reads enterprise skills. The runtime
+# user must be able to read every SKILL.md: a root-only file there is a skill
+# that silently never loads.
+skills=/etc/claude-code/.claude/skills
+for s in building-agent-studio-agents checking-deploy-risk-before-merge \
+	investigating-production-from-the-ide working-a-nofire-investigation \
+	writing-agent-studio-workflows; do
+	test -r "$skills/$s/SKILL.md" || fail "NOFire AI skill $s missing or unreadable in $skills"
+done
+echo "ok: $(ls -d "$skills"/*/ | wc -l | tr -d ' ') NOFire AI skills in $skills"

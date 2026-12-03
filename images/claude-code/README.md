@@ -53,6 +53,19 @@ renamed rather than a second account beside it, which is also what puts the
 group on 1000 -- at the 501 default the group lands on 1001, because `ubuntu`
 is still holding 1000.
 
+**NOFire AI skills.** The [NOFire AI skills](https://github.com/NOFireAI/skills)
+are pre-installed as enterprise skills in `/etc/claude-code/.claude/skills/`,
+which Claude Code loads for every user and which sits outside the home brig
+mounts over. They are pinned to a commit by `NOFIRE_SKILLS_REF` in the
+Dockerfile. The skills call the NOFire AI MCP server, which is per user and
+signs in at runtime, so add it once in the guest; the home keeps it:
+
+```bash
+claude mcp add --transport http NOFireAI https://mcp.nofire.ai/mcp
+```
+
+Then run `/mcp`, choose `NOFireAI` and authenticate.
+
 **Authentication.** Run `claude` and it walks you through sign-in; the resulting state lives in
 the home directory, which brig persists. No credential is baked into the image.
 

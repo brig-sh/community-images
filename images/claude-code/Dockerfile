@@ -205,6 +205,36 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "${CLAUDE_VERSION}" \
  && rm -rf /root/.local/share/claude /root/.local/bin/claude /root/.claude* \
  && /usr/local/bin/claude --version
 
+# NOFire AI's skills (github.com/NOFireAI/skills), as enterprise skills in
+# the managed settings directory. Claude Code loads every
+# /etc/claude-code/.claude/skills/<name>/SKILL.md for every user, and that
+# path sits outside the home brig mounts over /home/claude at boot -- the
+# ~/.claude/skills a manual install would use is hidden there. It also needs
+# no network and no marketplace registration at session start, which the
+# plugin route (`/plugin install nofire@nofire-skills`) would.
+#
+# Pinned by commit, not by branch: a git commit id names the exact tree, so
+# what lands here is what this repository reviewed. Bump deliberately:
+#   gh api repos/NOFireAI/skills/commits/main --jq .sha
+#
+# The skills call the NOFire AI MCP server, registered as `NOFireAI`. That is
+# per user and authenticates at runtime, so it is not baked either:
+#   claude mcp add --transport http NOFireAI https://mcp.nofire.ai/mcp
+ARG NOFIRE_SKILLS_REF=00dab77a0e6f9e81374554de2449aee3ca23ed6f
+RUN printf '%s\n' "$NOFIRE_SKILLS_REF" | grep -Eq '^[0-9a-f]{40}$' \
+      || { echo "NOFIRE_SKILLS_REF must be a full commit id" >&2; exit 1; } \
+ && git init -q /tmp/nofire-skills \
+ && git -C /tmp/nofire-skills fetch -q --depth 1 \
+      https://github.com/NOFireAI/skills.git "$NOFIRE_SKILLS_REF" \
+ && git -C /tmp/nofire-skills checkout -q FETCH_HEAD \
+ && test "$(git -C /tmp/nofire-skills rev-parse HEAD)" = "$NOFIRE_SKILLS_REF" \
+ && install -d -m 0755 /etc/claude-code/.claude/skills \
+ && cp -R /tmp/nofire-skills/skills/. /etc/claude-code/.claude/skills/ \
+ && install -D -m 0644 /tmp/nofire-skills/LICENSE /usr/share/doc/nofire-skills/LICENSE \
+ && chmod -R u=rwX,go=rX /etc/claude-code/.claude \
+ && rm -rf /tmp/nofire-skills \
+ && ls /etc/claude-code/.claude/skills/*/SKILL.md
+
 # No credential is baked, here or in any image in this repo. Claude Code
 # authenticates at runtime (`claude` walks you through it) and the resulting
 # state lives in the home directory, which is exactly what brig persists.
