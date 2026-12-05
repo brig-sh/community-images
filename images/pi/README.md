@@ -1,7 +1,8 @@
 # pi guest image
 
 pi as a bootable guest image: Ubuntu 24.04 (arm64), the `pi` CLI, and the
-urunc guest init. Published as `ghcr.io/brig-sh/pi:arm64`.
+urunc guest init. CI publishes the stock image on root,
+`ghcr.io/brig-sh/pi-stock:root`; the bootable image is a local build.
 
 pi is an open-source terminal coding agent from Earendil Works, model-agnostic
 by design: Anthropic, OpenAI, Google, and any OpenAI-compatible endpoint, all

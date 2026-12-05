@@ -1,7 +1,7 @@
 # Shared build rules for every agent image. Each images/<agent>/Makefile sets
 # AGENT (and whatever it wants to override) and includes this file.
 #
-#   make build   # bunny base + guest binaries -> local IMAGE tag
+#   make build   # agent-base + bunny image + guest binaries -> local IMAGE tag
 #   make check   # assert the built image is bootable and has the CLI
 #   make push    # push IMAGE to the registry (crane)
 #   make all     # build + check + push
@@ -34,8 +34,16 @@ PLATFORM    ?= linux/arm64
 # the amd64 image without having to restate the tag as well.
 TAG         ?= $(if $(filter linux/amd64,$(PLATFORM)),amd64,arm64)
 IMAGE       ?= $(REGISTRY)/$(AGENT):$(TAG)
-# Per-arch, so building both locally does not have one clobber the other.
-BASE_TAG    ?= brig-$(AGENT):base-$(TAG)
+# The intermediate bunny image the overlay builds on. Per-arch, so building
+# both locally does not have one clobber the other.
+BUNNY_TAG   ?= brig-$(AGENT):bunny-$(TAG)
+
+# The shared base under every agent image: ../agent-base, the toolchains and
+# the add-agent-user helper. Each Dockerfile starts `FROM ${AGENT_BASE}` with
+# this as the default. `build` and `stock` rebuild it locally first, so an
+# agent image always sits on the base from the same commit. See
+# ../agent-base/Makefile for why the name is fixed to brig-sh.
+AGENT_BASE  ?= ghcr.io/brig-sh/agent-base:latest
 
 # The stock variant: the same rootfs as an ordinary container image, with none
 # of the microVM machinery. No guest kernel, no urunit, no urunc.json -- just
@@ -59,28 +67,6 @@ STOCK_IMAGE ?= $(REGISTRY)/$(AGENT)-stock:$(TAG)
 # anything at the top of its own home -- and cannot fix it either, because
 # chown on a virtiofs mount root returns EINVAL.
 AGENT_UID   ?= 501
-
-# The other uids this image is also published under, space separated, on top
-# of the AGENT_UID default. `make alt-uids` is what CI reads to decide which
-# extra builds a given image gets, so this is per-image rather than a list in
-# the workflow: an image whose Dockerfile cannot take a different uid leaves it
-# empty and CI builds nothing extra for it.
-#
-# Five of the six are in exactly that position today. They still run
-# `useradd -u $(AGENT_UID)` against a base that already has an `ubuntu` account
-# on 1000, which fails outright there; images/claude-code/Dockerfile has the
-# note on what that costs and how it is handled.
-ALT_UIDS    ?=
-
-# Extra accounts to publish the stock image on, as `-stock:<arch>-<user>`. A
-# rootless brig install needs one on root: rootlesskit maps container uid 0 to
-# the invoking user, so a root guest is that user -- it opens /dev/kvm and owns
-# the workspace, and what it writes arrives owned by that user. A guest on 1000
-# lands on a subuid that owns neither.
-#
-# Stock only, for the same reason the uid variants are: bunny ignores
-# --build-arg, so a bootable image on another account cannot be built this way.
-ALT_USERS   ?=
 
 # What an unset account means is the image's business, not this file's: an
 # image that names one here overrides its Dockerfile's default, and one that
@@ -165,16 +151,11 @@ BUILD_DIR   := dist
 # staged. The mechanism that does work is a COPY over /.boot/kernel in the
 # overlay.
 
-# Both variants have to be able to build code and install packages, so both
-# assert it the same way. Run as the image's own unprivileged user, because
-# that is who the agent is: a toolchain only root can reach is no toolchain,
-# and `sudo -n` proves the agent can install without being prompted for a
-# password it does not have.
 # The image has to actually run as the uid it was built for.
 #
 # This is not paranoia, it is the same silent substitution the kernel check
 # below exists for. bunny, the BuildKit frontend the bootable variant is built
-# with, ignores --build-arg: `make base AGENT_UID=1000` produces a perfectly
+# with, ignores --build-arg: `make bunny AGENT_UID=1000` produces a perfectly
 # healthy image that still has the agent on 501, and every other assertion in
 # this file passes on it. Measured, not assumed -- the plain-docker `stock`
 # build of the same Dockerfile on the same commit comes out on 1000.
@@ -194,26 +175,12 @@ define assert_uid
 		echo "ok: runs as uid $$got gid $$gotg ($$(id -un))"'
 endef
 
-define assert_toolchain
-	@docker run --rm --platform $(PLATFORM) --entrypoint /bin/sh $(1) -c '\
-		set -e; \
-		command -v cc  >/dev/null || { echo "no cc on the runtime user PATH"; exit 1; }; \
-		command -v make >/dev/null || { echo "no make on the runtime user PATH"; exit 1; }; \
-		command -v python3 >/dev/null || { echo "no python3"; exit 1; }; \
-		command -v gh >/dev/null || { echo "no gh on the runtime user PATH"; exit 1; }; \
-		command -v cargo >/dev/null || { echo "no cargo on the runtime user PATH"; exit 1; }; \
-		cargo clippy --version >/dev/null 2>&1 || { echo "clippy missing"; exit 1; }; \
-		cargo fmt --version    >/dev/null 2>&1 || { echo "rustfmt missing"; exit 1; }; \
-		sudo -n true 2>/dev/null || { echo "$$(id -un) cannot sudo without a password"; exit 1; }; \
-		echo "ok: $$(cc --version | head -1), $$(python3 --version), $$(rustc --version), $$(gh --version | head -1), passwordless sudo"'
-	@# rustup writes into /usr/local/{rustup,cargo} whenever the agent adds a
-	@# target or component, so the unprivileged user needs write access there,
-	@# not merely read. Cheap to assert, and silent to get wrong.
-	@docker run --rm --platform $(PLATFORM) --entrypoint /bin/sh $(1) -c '\
-		set -e; \
-		test -w /usr/local/cargo -a -w /usr/local/rustup \
-			|| { echo "$$(id -un) cannot write the rust toolchain dirs"; exit 1; }; \
-		echo "ok: rust toolchain writable by $$(id -un)"'
+# The toolchains come from agent-base, and so does the script that checks
+# them. It runs again here as each image's own user, because the account is
+# created at the agent layer, and an account that cannot reach a toolchain or
+# sudo is a broken image whatever the base looks like.
+define check_toolchain
+	@docker run --rm -i --network none --platform $(PLATFORM) --entrypoint /bin/sh $(1) -s < ../agent-base/check-toolchain.sh
 endef
 
 # An image can add checks of its own: images/<agent>/check-cli.sh, piped into
@@ -226,17 +193,58 @@ define check_cli
 	$(if $(wildcard check-cli.sh),@docker run --rm -i --network none --platform $(PLATFORM) --entrypoint /bin/sh $(1) -s < check-cli.sh)
 endef
 
+# The image has to be built on the agent-base we just built. Its layers must
+# start with the base's layers, in order. bunny cannot be told which base to
+# use, and pulls the published one when the local tag is missing or names
+# another arch. That image boots fine and carries a toolchain from another
+# commit, so this check exists to catch it.
+#
+# Each inspect is checked on its own. Make runs the recipe without -e, so a
+# failed inspect would leave an empty string, and every image starts with "".
+define assert_on_base
+	@base="$$(docker image inspect -f '{{range .RootFS.Layers}}{{.}} {{end}}' $(AGENT_BASE))" \
+		&& [ -n "$$base" ] \
+		|| { echo "$(AGENT_BASE) is not in the local image store"; exit 1; }; \
+	img="$$(docker image inspect -f '{{range .RootFS.Layers}}{{.}} {{end}}' $(1))" \
+		|| { echo "$(1) is not in the local image store"; exit 1; }; \
+	case "$$img" in \
+		"$$base"*) echo "ok: $(1) is built on the local $(AGENT_BASE)" ;; \
+		*) echo "$(1) is not built on the local $(AGENT_BASE)"; exit 1 ;; \
+	esac
+endef
+
 # Resolved lazily: an explicit *_SRC wins, otherwise use the checkout that
 # the `sources` target clones into dist/src.
 urunc_src   = $(if $(URUNC_SRC),$(abspath $(URUNC_SRC)),$(CURDIR)/$(BUILD_DIR)/src/urunc)
 urunit_src  = $(if $(URUNIT_SRC),$(abspath $(URUNIT_SRC)),$(CURDIR)/$(BUILD_DIR)/src/urunit)
 
-.PHONY: all build sources base binaries overlay check push clean \
-        stock check-stock push-stock alt-uids alt-users
+.PHONY: all build sources agent-base bunny binaries overlay check push clean \
+        stock check-stock push-stock
 
 all: build check push
 
-build: base binaries overlay
+build: agent-base bunny binaries overlay
+
+# The shared base, built for PLATFORM and tagged as AGENT_BASE. Cached after
+# the first build, so running it before every agent build costs seconds.
+#
+# AGENT_BASE_PREBUILT=1 skips the build and uses an AGENT_BASE already in the
+# local image store. CI sets it: the base job builds the base once per arch
+# and hands it to every agent job as an artifact, which they `docker load`.
+# The image must match PLATFORM, and assert_on_base still checks the result.
+AGENT_BASE_PREBUILT ?=
+
+agent-base:
+ifneq ($(AGENT_BASE_PREBUILT),)
+	@arch="$$(docker image inspect -f '{{.Os}}/{{.Architecture}}' $(AGENT_BASE) 2>/dev/null)" \
+		|| { echo "AGENT_BASE_PREBUILT is set, but $(AGENT_BASE) is not loaded"; exit 1; }; \
+	[ "$$arch" = "$(PLATFORM)" ] \
+		|| { echo "$(AGENT_BASE) is $$arch, not $(PLATFORM)"; exit 1; }; \
+	echo "using prebuilt $(AGENT_BASE) ($$arch)"
+else
+	$(MAKE) -C ../agent-base build \
+		PLATFORM=$(PLATFORM) REVISION=$(REVISION) AGENT_BASE=$(AGENT_BASE)
+endif
 
 # 0. guest-init sources, unless the caller pointed at their own checkouts.
 #
@@ -259,14 +267,15 @@ sources:
 	@test -n "$(URUNIT_SRC)" || test -d "$(urunit_src)" || \
 		{ $(call clone_at,$(URUNIT_REPO),$(urunit_src),$(URUNIT_REF)); }
 
-# 1. bunny base image. The #syntax line in the Dockerfile makes BuildKit
-#    package the result as a bootable image: guest kernel under /.boot,
-#    urunc annotations, rootfs.
-base:
+# 1. bunny image, FROM the local agent-base. The #syntax line in the
+#    Dockerfile makes BuildKit package the result as a bootable image: guest
+#    kernel under /.boot, urunc annotations, rootfs. bunny ignores every
+#    --build-arg, AGENT_BASE included, so FROM takes the Dockerfile default.
+bunny:
 	DOCKER_BUILDKIT=1 docker build --platform $(PLATFORM) \
 		--build-arg AGENT_UID=$(AGENT_UID) \
 		--provenance=false --sbom=false \
-		-t $(BASE_TAG) -f Dockerfile .
+		-t $(BUNNY_TAG) -f Dockerfile .
 
 # 2. guest binaries, each compiled natively inside a container of the target
 #    platform from a read-only mount of the checkout. -buildvcs=false because
@@ -300,7 +309,7 @@ overlay:
 	@test -f $(BUILD_DIR)/urunit -a -f $(BUILD_DIR)/urunit-agent \
 		|| { echo "run 'make binaries' first"; exit 1; }
 	DOCKER_BUILDKIT=1 docker build --platform $(PLATFORM) \
-		--build-arg BASE=$(BASE_TAG) \
+		--build-arg BASE=$(BUNNY_TAG) \
 		--build-arg SOURCE_URL=$(SOURCE_URL) \
 		--build-arg REVISION=$(REVISION) \
 		--provenance=false --sbom=false \
@@ -335,17 +344,8 @@ check:
 		echo "ok: $(CLI) runnable as $$(id -un)"'
 	$(call check_cli,$(IMAGE))
 	$(call assert_uid,$(IMAGE))
-	@# node, as the runtime user. The agents' skills and plugins shell out to
-	@# node and npx, so a guest missing either fails at the point of use with
-	@# an error that names the skill rather than the image. npx is asserted
-	@# separately because it arrives with the nodejs package rather than on
-	@# its own, and that is an assumption worth checking rather than trusting.
-	@docker run --rm --platform $(PLATFORM) --entrypoint /bin/sh $(IMAGE) -c '\
-		set -e; \
-		command -v node >/dev/null || { echo "node not on the runtime user PATH"; exit 1; }; \
-		command -v npx  >/dev/null || { echo "npx not on the runtime user PATH";  exit 1; }; \
-		echo "ok: node $$(node --version), npx $$(npx --version)"'
-	$(call assert_toolchain,$(IMAGE))
+	$(call assert_on_base,$(IMAGE))
+	$(call check_toolchain,$(IMAGE))
 	@# If a kernel was staged for this build, the image must actually be
 	@# carrying it. Asserting only that /.boot/kernel is non-empty is not
 	@# enough: a staged kernel that never lands leaves bunny's default in
@@ -378,9 +378,10 @@ push:
 #
 # The labels are applied here rather than inherited, because the overlay is
 # what carries them for the bootable variant and this variant skips it.
-stock: | $(BUILD_DIR)
+stock: agent-base | $(BUILD_DIR)
 	sed '/^#[[:space:]]*syntax=/d' Dockerfile > $(BUILD_DIR)/Dockerfile.stock
 	DOCKER_BUILDKIT=1 docker build --platform $(PLATFORM) \
+		--build-arg AGENT_BASE=$(AGENT_BASE) \
 		--build-arg AGENT_UID=$(AGENT_UID) \
 		$(account_args) \
 		$(version_args) \
@@ -410,27 +411,14 @@ check-stock:
 		echo "ok: $(CLI) runnable as $$(id -un)"'
 	$(call check_cli,$(STOCK_IMAGE))
 	$(call assert_uid,$(STOCK_IMAGE))
-	@docker run --rm --platform $(PLATFORM) --entrypoint /bin/sh $(STOCK_IMAGE) -c '\
-		set -e; \
-		command -v node >/dev/null || { echo "node not on the runtime user PATH"; exit 1; }; \
-		command -v npx  >/dev/null || { echo "npx not on the runtime user PATH";  exit 1; }; \
-		echo "ok: node $$(node --version), npx $$(npx --version)"'
-	$(call assert_toolchain,$(STOCK_IMAGE))
+	$(call assert_on_base,$(STOCK_IMAGE))
+	$(call check_toolchain,$(STOCK_IMAGE))
 
 push-stock:
 	docker save $(STOCK_IMAGE) -o $(BUILD_DIR)/stock.tar
 	crane push $(BUILD_DIR)/stock.tar $(STOCK_IMAGE)
 	rm -f $(BUILD_DIR)/stock.tar
 
-# What CI loops over to build this image's extra uids. Prints nothing when
-# there are none, so a `for` over it runs zero times rather than once on an
-# empty word.
-alt-uids:
-	@echo $(ALT_UIDS)
-
-alt-users:
-	@echo $(ALT_USERS)
-
 clean:
 	rm -rf $(BUILD_DIR)
-	-docker rmi $(BASE_TAG) $(IMAGE) 2>/dev/null || true
+	-docker rmi $(BUNNY_TAG) $(IMAGE) 2>/dev/null || true

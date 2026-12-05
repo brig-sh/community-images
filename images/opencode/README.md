@@ -1,7 +1,8 @@
 # opencode guest image
 
 opencode as a bootable guest image: Ubuntu 24.04 (arm64), the `opencode` CLI,
-and the urunc guest init. Published as `ghcr.io/brig-sh/opencode:arm64`.
+and the urunc guest init. CI publishes the stock image on root,
+`ghcr.io/brig-sh/opencode-stock:root`; the bootable image is a local build.
 
 Installed from the self-contained binary attached to the upstream GitHub
 release, taken directly rather than through the install script so the version

@@ -2,9 +2,9 @@
 
 Claude Code and a [herdr](https://herdr.dev) server in one guest, so one
 herdr client on the host can manage many brig sandboxes as remote machines,
-one agent each. Published as `ghcr.io/brig-sh/herdr-stock` (what brig boots,
-through genericBoot) and `ghcr.io/brig-sh/herdr` (bootable, opt-in in CI like
-every other image).
+one agent each. Published as `ghcr.io/brig-sh/herdr-stock:root` (what brig
+boots, through genericBoot). The bootable image is a local build:
+`make -C images/herdr build`.
 
 It is the claude-code image on root, with three additions:
 

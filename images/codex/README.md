@@ -1,7 +1,8 @@
 # Codex guest image
 
 Codex as a bootable guest image: Ubuntu 24.04 (arm64), the `codex` CLI,
-and the urunc guest init. Published as `ghcr.io/brig-sh/codex:arm64`.
+and the urunc guest init. CI publishes the stock image on root,
+`ghcr.io/brig-sh/codex-stock:root`; the bootable image is a local build.
 
 Installed from the `codex-package-<triple>.tar.gz` asset attached to the
 upstream GitHub release, checked against the release's SHA256SUMS. codex

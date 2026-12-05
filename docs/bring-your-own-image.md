@@ -11,8 +11,9 @@ building a guest image from scratch, and running a plain container image.
 
 The quickest path. Our images carry TLS roots, curl, git, a few networking
 tools, the agent CLI, node for the agents' own skills and plugins, a C
-toolchain, python3 with venv and pip, Rust with clippy and rustfmt, `gh`, and
-passwordless `sudo` for the agent user.
+toolchain, python3 with venv and pip, Rust with clippy and rustfmt, Go, `gh`,
+and passwordless `sudo` for the agent user. All of that except the CLI comes
+from `agent-base`.
 
 That last part matters more than it sounds. The agent can `apt-get install`
 whatever a task turns out to need, at runtime, without a derived image at all:
@@ -25,41 +26,45 @@ So reach for a derived image when you want something baked in -- pinned, and
 there on every boot rather than re-installed each session:
 
 ```dockerfile
-FROM ghcr.io/brig-sh/claude-code:arm64
+FROM ghcr.io/brig-sh/claude-code-stock:root
 
-USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    golang openjdk-21-jdk-headless \
+    openjdk-21-jdk-headless postgresql-client \
  && rm -rf /var/lib/apt/lists/*
-USER claude
 ```
+
+`<agent>-stock:root` is the package CI keeps up to date. It is a plain OCI
+image that runs as root, and brig boots it the same way as the plain images
+below, with an external kernel. The bootable `<agent>` package is no longer
+updated. To layer on a bootable image, build it locally with `make -C
+images/claude-code build` and start `FROM` the tag it prints.
 
 Two things to keep in mind.
 
-Install outside `/home`. A host directory gets mounted over the agent's home
-at boot, so anything you put under `/home/claude` at build time disappears the
-moment the guest starts. This is also why our own Dockerfiles relocate the
-agent binary to `/usr/local/bin`.
+Install outside the agent's home (`/root` here, `/home/<agent>` on the other
+variants). A host directory gets mounted over it at boot, so anything you put
+there at build time disappears the moment the guest starts. This is also why
+our own Dockerfiles relocate the agent binary to `/usr/local/bin`.
 
-Do not touch `/.boot/kernel`, `/urunc.json`, `/urunit` or `/urunit-agent`.
-That is the bootable part, and it is inherited from the base for free.
+On a bootable image, do not touch `/.boot/kernel`, `/urunc.json`, `/urunit`
+or `/urunit-agent`. That is the bootable part, and it is inherited from the
+base for free.
 
 ## Building a guest image from scratch
 
 For an agent we do not ship, copy the closest `images/<agent>/` directory and
-replace the install stanza. The skeleton is:
+replace the install stanza. Start from `ghcr.io/brig-sh/agent-base`, the image
+every agent here is built on. It has the toolchains and the `add-agent-user`
+helper, which creates the account with the uid handling brig needs. The
+skeleton is:
 
 ```dockerfile
 #syntax=harbor.nbfc.io/nubificus/bunny:latest@sha256:f4e9d86375f6975600d3c569a717ee9c6b2d9d5f607ad1d4a49daa05d8cf3893
 
-FROM ubuntu:24.04
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git bash procps \
- && rm -rf /var/lib/apt/lists/*
+FROM ghcr.io/brig-sh/agent-base:latest
 
 ARG AGENT_UID=501
-RUN useradd -m -u ${AGENT_UID} -s /bin/bash myagent
+RUN add-agent-user myagent ${AGENT_UID}
 
 # ... install the CLI into /usr/local/bin, then run it once with --version
 # so a broken install fails the build rather than the boot ...
@@ -68,6 +73,11 @@ USER myagent
 WORKDIR /home/myagent
 CMD ["/bin/bash"]
 ```
+
+Pin the base by digest for a reproducible build:
+`crane digest ghcr.io/brig-sh/agent-base:latest`. Use `FROM ubuntu:24.04`
+instead if you want none of our toolchains; you then create the account
+yourself.
 
 The `#syntax` line is what makes this bootable. It swaps in
 [bunny](https://github.com/nubificus/bunny) as the BuildKit frontend, which

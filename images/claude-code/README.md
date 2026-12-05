@@ -1,7 +1,8 @@
 # Claude Code guest image
 
 Claude Code as a bootable guest image: Ubuntu 24.04 (arm64), the `claude` CLI,
-and the urunc guest init. Published as `ghcr.io/brig-sh/claude-code:arm64`.
+and the urunc guest init. CI publishes the stock image on root,
+`ghcr.io/brig-sh/claude-code-stock:root`; the bootable image is a local build.
 
 Installed with Anthropic's own install script, then relocated to
 `/usr/local/bin/claude`. The in-guest auto-updater is switched off, so the
@@ -11,16 +12,16 @@ The CLI is a native binary and needs no node, but the guest carries node 22
 because skills and plugins do: installing a plugin runs npm, and plenty of
 skills shell out to `node` or `npx`.
 
-Beyond the toolchain every image here carries (C, Python, Rust, `gh`), this one
-also has Go, the newest stable release at build time from go.dev, in
-`/usr/local/go`. `GO_VERSION` takes an exact version to pin it.
+The toolchains come from [agent-base](../agent-base): C, Python, Rust, Go,
+node and `gh`, shared by every image here.
 
 brig drops the image's `ENV` and starts the guest with a `PATH` of its own, so
 nothing here depends on it: `go` and `gofmt` are linked into `/usr/local/bin`,
 and so is every rustup proxy, through a shim that sets `RUSTUP_HOME` and
 `CARGO_HOME`. Login shells also get both homes and `/usr/local/cargo/bin` from
-`/etc/profile.d/rust.sh`. `check-cli.sh` runs both toolchains with that `PATH`
-and nothing else.
+`/etc/profile.d/rust.sh`. `make check` runs
+[check-toolchain.sh](../agent-base/check-toolchain.sh), which builds with that
+`PATH` and nothing else.
 
 The image runs as user `claude` (uid 501 by default), and `/home/claude`
 is where brig mounts your persistent home. The CLI lives in
@@ -34,18 +35,11 @@ share to come back owned by you:
 make stock AGENT_UID=1000
 ```
 
-CI publishes that build too, so you do not have to make it yourself:
+CI publishes only `claude-code-stock:root`, so a uid 1000 image is a local
+build.
 
-```bash
-docker pull ghcr.io/brig-sh/claude-code-stock:uid1000
-```
-
-`:uid1000` is the multi-arch index, with `:arm64-uid1000` and `:amd64-uid1000`
-beside it. `:latest` is unchanged and still means the 501 build.
-
-Stock only. The bootable `claude-code` package has no uid tags, because bunny
-ignores `--build-arg` and a bootable image built with `AGENT_UID=1000` comes
-out on 501 anyway -- healthy-looking and wrong. `make check` asserts the uid
+Stock only. bunny ignores `--build-arg`, and a bootable image built with
+`AGENT_UID=1000` comes out on 501 anyway -- healthy-looking and wrong. `make check` asserts the uid
 now, so that image fails its own check instead of being published.
 
 The account is `claude` either way. At 1000 it is Ubuntu's own `ubuntu` user
