@@ -113,7 +113,7 @@ URUNC_REPO  ?= https://github.com/NOFireAI/urunc_fork
 #
 #   hull/go.mod       replace github.com/urunc-dev/urunc =>
 #                       github.com/NOFireAI/urunc_fork
-#                       v0.8.2-0.20261201194151-4b4e8a72f618
+#                       v0.8.2-0.20261205094135-ce4d45380e4e
 #   boot-assets/PINS  URUNC_REF
 #
 # Bump all three in one change. They are one pin written down three times
@@ -133,7 +133,7 @@ URUNC_REPO  ?= https://github.com/NOFireAI/urunc_fork
 # first and publishes; it fails on a pin that is wrong there and names any of
 # the other two that has not followed yet, so a bump that misses one of them
 # stops being something you find out about from a guest.
-URUNC_REF   ?= 4b4e8a72f61878062862171c93ee96005f58bdfe
+URUNC_REF   ?= ce4d45380e4e25dcfd64e2e26ae75a1c8aceaf16
 
 URUNIT_REPO ?= https://github.com/NOFireAI/urunit
 # A commit, for the same reason URUNC_REF is one: this is PID 1 in every
@@ -151,7 +151,7 @@ URUNIT_REPO ?= https://github.com/NOFireAI/urunit
 # which a build that passes no EMBED, as this one is, leaves out.
 # boot-assets' ci/check-pin-coherence.sh compares this URUNIT_REF with PINS
 # too.
-URUNIT_REF  ?= eddeae7b54f0b3a9aa4c4655670147675bb29502
+URUNIT_REF  ?= 1fc32bd3e8602b87b26101241e9d2ec2a11b6ed0
 
 BUILD_DIR   := dist
 
