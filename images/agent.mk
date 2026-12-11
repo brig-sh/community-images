@@ -1,24 +1,23 @@
 # Shared build rules for every agent image. Each images/<agent>/Makefile sets
 # AGENT (and whatever it wants to override) and includes this file.
 #
-#   make build   # bunny base + guest binaries -> local IMAGE tag
+#   make build   # bunny base + guest init -> local IMAGE tag
 #   make check   # assert the built image is bootable and has the CLI
 #   make push    # push IMAGE to the registry (crane)
 #   make all     # build + check + push
 #
-# The guest binaries (urunit, urunit-agent) are compiled from source rather
-# than vendored, so an image always ships the current agent-capable init.
-# Both sources are public, so nothing here needs credentials:
+# The guest binary, urunit, is compiled from source rather than vendored, so
+# an image always ships the current agent-capable init. It is one static
+# binary that picks its role from argv[0]: /urunit is the init, and
+# /urunit-agent is a link to it that runs the exec agent. hull starts
+# /urunit-agent from the image when it boots the image's own kernel without
+# the boot initrd (its .vz-init and .qemu-init wrappers). The source is
+# public, so nothing here needs credentials:
 #
-#   URUNC_SRC   a urunc checkout at the commit URUNC_REF pins, which is where
-#               cmd/urunit-agent lives (the brig branch of
-#               NOFireAI/urunc_fork). That commit is shared with hull and
-#               boot-assets -- see the note on URUNC_REF.
-#   URUNIT_SRC  a urunit checkout at the commit URUNIT_REF pins, which carries
-#               the controlling-tty and reaping fixes. That commit is shared
-#               with boot-assets -- see the note on URUNIT_REF.
+#   URUNIT_SRC  a urunit checkout at the commit URUNIT_REF pins. That commit
+#               is shared with boot-assets -- see the note on URUNIT_REF.
 #
-# Leave them unset and `make build` clones both into dist/src itself.
+# Leave it unset and `make build` clones it into dist/src itself.
 #
 # Everything compiles natively inside containers of the target platform, so
 # no host cross-toolchain is needed -- this runs anywhere Docker does,
@@ -105,52 +104,21 @@ version_args = $(if $(and $(CLI_VERSION),$(CLI_VERSION_ARG)),--build-arg $(CLI_V
 SOURCE_URL  ?= https://github.com/brig-sh/community-images
 REVISION    ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 
-URUNC_SRC   ?=
 URUNIT_SRC  ?=
-URUNC_REPO  ?= https://github.com/NOFireAI/urunc_fork
-
-# URUNC_REF is a commit, and it is the same commit two other repositories pin:
-#
-#   hull/go.mod       replace github.com/urunc-dev/urunc =>
-#                       github.com/NOFireAI/urunc_fork
-#                       v0.8.2-0.20261205094135-ce4d45380e4e
-#   boot-assets/PINS  URUNC_REF
-#
-# Bump all three in one change. They are one pin written down three times
-# because three different things are built from it, and the agent wire protocol
-# is a contract between them: the urunit-agent compiled in here has to speak
-# what hull's exec path expects, and what the boot bundle's initrd carries.
-#
-# This was a floating branch (darwin/converge) while the other two were on a
-# commit -- and on a different line entirely, so the agent baked into every
-# published, signed guest image was built from source that hull had never been
-# compiled against. boot-assets/PINS describes what that looks like from the
-# outside: a guest that boots and then refuses to exec. Nothing about the
-# signature on those images was wrong; a signature says who built an artifact,
-# not that it agrees with the one next to it.
-#
-# boot-assets' ci/check-pin-coherence.sh compares the three. boot-assets moves
-# first and publishes; it fails on a pin that is wrong there and names any of
-# the other two that has not followed yet, so a bump that misses one of them
-# stops being something you find out about from a guest.
-URUNC_REF   ?= ce4d45380e4e25dcfd64e2e26ae75a1c8aceaf16
 
 URUNIT_REPO ?= https://github.com/NOFireAI/urunit
-# A commit, for the same reason URUNC_REF is one: this is PID 1 in every
-# published, signed guest image, and while it was a branch two builds of the
-# same commit of this repository could ship two different inits.
+# A commit, not a branch: this is PID 1 and the exec agent in every published,
+# signed guest image. While it was a branch, two builds of the same commit of
+# this repository could ship two different inits.
 #
-# It is the commit boot-assets/PINS pins as URUNIT_REF, and the one URUNC_REF
-# pins in packaging/container-initrd/urunit.pin:
+# It is the commit boot-assets/PINS pins as URUNIT_REF, so the image and the
+# boot initrd carry the same urunit. Bump both in one change.
+# boot-assets' ci/check-pin-coherence.sh compares the two, and checks that the
+# urunc boot-assets pins names the same urunit in its urunit.pin.
 #
-#   boot-assets/PINS  URUNIT_REF
-#
-# It reads the urunit.conf that URUNC_REF writes, so the two move together.
 # It is on nofire, which carries our stack on top of upstream urunit: one early
 # init, /init, on every host, the host name from /urunc-hostname, and EMBED,
 # which a build that passes no EMBED, as this one is, leaves out.
-# boot-assets' ci/check-pin-coherence.sh compares this URUNIT_REF with PINS
-# too.
 URUNIT_REF  ?= 1fc32bd3e8602b87b26101241e9d2ec2a11b6ed0
 
 BUILD_DIR   := dist
@@ -226,26 +194,22 @@ define check_cli
 	$(if $(wildcard check-cli.sh),@docker run --rm -i --network none --platform $(PLATFORM) --entrypoint /bin/sh $(1) -s < check-cli.sh)
 endef
 
-# Resolved lazily: an explicit *_SRC wins, otherwise use the checkout that
-# the `sources` target clones into dist/src.
-urunc_src   = $(if $(URUNC_SRC),$(abspath $(URUNC_SRC)),$(CURDIR)/$(BUILD_DIR)/src/urunc)
+# Resolved lazily: an explicit URUNIT_SRC wins, otherwise use the checkout
+# that the `sources` target clones into dist/src.
 urunit_src  = $(if $(URUNIT_SRC),$(abspath $(URUNIT_SRC)),$(CURDIR)/$(BUILD_DIR)/src/urunit)
 
 .PHONY: all build sources base binaries overlay check push clean \
-        stock check-stock push-stock alt-uids alt-users
+        stock check-stock push-stock alt-uids alt-users FORCE
 
 all: build check push
 
 build: base binaries overlay
 
-# 0. guest-init sources, unless the caller pointed at their own checkouts.
+# 0. guest-init source, unless the caller pointed at their own checkout.
 #
-# `git init` + `fetch --depth 1 <ref>` rather than `clone --depth 1 -b <ref>`:
-# -b takes a branch or a tag and refuses a commit, so neither ref could be
-# checked out at all with the previous form -- which is the mechanical reason
-# they stayed on floating branches. The fetch form takes a commit or a branch
-# name equally; both are commits now, and a branch would still work if one ever
-# had to go back to being one.
+# `git init` + `fetch --depth 1 <ref>`, since `clone --depth 1 -b <ref>` takes
+# a branch or a tag and refuses a commit. The fetch form takes a commit or a
+# branch name equally.
 define clone_at
 	git init -q $(2) && \
 	git -C $(2) remote add origin $(1) && \
@@ -253,11 +217,12 @@ define clone_at
 	git -C $(2) checkout -q FETCH_HEAD
 endef
 
+# A checkout left at another commit, by a build before a URUNIT_REF bump, is
+# fetched again.
 sources:
-	@test -n "$(URUNC_SRC)"  || test -d "$(urunc_src)"  || \
-		{ $(call clone_at,$(URUNC_REPO),$(urunc_src),$(URUNC_REF)); }
-	@test -n "$(URUNIT_SRC)" || test -d "$(urunit_src)" || \
-		{ $(call clone_at,$(URUNIT_REPO),$(urunit_src),$(URUNIT_REF)); }
+	@test -n "$(URUNIT_SRC)" || \
+		test "$$(git -C $(urunit_src) rev-parse HEAD 2>/dev/null)" = "$(URUNIT_REF)" || \
+		{ rm -rf $(urunit_src) && $(call clone_at,$(URUNIT_REPO),$(urunit_src),$(URUNIT_REF)); }
 
 # 1. bunny base image. The #syntax line in the Dockerfile makes BuildKit
 #    package the result as a bootable image: guest kernel under /.boot,
@@ -268,36 +233,44 @@ base:
 		--provenance=false --sbom=false \
 		-t $(BASE_TAG) -f Dockerfile .
 
-# 2. guest binaries, each compiled natively inside a container of the target
-#    platform from a read-only mount of the checkout. -buildvcs=false because
-#    the mount is a git repo the in-container user does not own, so git exits
-#    128 and Go's VCS stamping would fail the build.
-binaries: $(BUILD_DIR)/urunit-agent $(BUILD_DIR)/urunit
+# 2. guest binary, compiled natively inside a container of the target
+#    platform from a read-only mount of the checkout, into dist/guest. The
+#    overlay copies that directory onto /, so urunit-agent lands in the image
+#    as a symlink to urunit, the same layout as the boot-assets initrd.
+binaries: $(BUILD_DIR)/guest/urunit $(BUILD_DIR)/guest/urunit-agent
 
-$(BUILD_DIR)/urunit-agent: | $(BUILD_DIR)
+# urunit.ref names the source the binary was built from: URUNIT_REF, or the
+# URUNIT_SRC path. Changing either rebuilds it; an edit inside the same
+# URUNIT_SRC checkout does not, so remove dist/guest/urunit after one.
+$(BUILD_DIR)/guest/urunit: $(BUILD_DIR)/urunit.ref | $(BUILD_DIR)/guest
 	$(MAKE) sources
 	docker run --rm --platform $(PLATFORM) \
-		-v $(urunc_src):/src:ro -v $(CURDIR)/$(BUILD_DIR):/out \
-		golang:1.26 bash -euc \
-		'cd /src && CGO_ENABLED=0 go build -buildvcs=false -o /out/urunit-agent ./cmd/urunit-agent'
-
-$(BUILD_DIR)/urunit: | $(BUILD_DIR)
-	$(MAKE) sources
-	docker run --rm --platform $(PLATFORM) \
-		-v $(urunit_src):/src:ro -v $(CURDIR)/$(BUILD_DIR):/out \
+		-v $(urunit_src):/src:ro -v $(CURDIR)/$(BUILD_DIR)/guest:/out \
 		ubuntu:24.04 bash -euc '\
 			apt-get update -qq && apt-get install -y -qq --no-install-recommends make gcc libc6-dev >/dev/null; \
 			cp -r /src /build && make -C /build static >/dev/null && cp /build/dist/urunit_static /out/urunit'
 
+$(BUILD_DIR)/urunit.ref: FORCE | $(BUILD_DIR)
+	@printf '%s\n' "$(if $(URUNIT_SRC),src:$(URUNIT_SRC),$(URUNIT_REF))" | cmp -s - $@ || \
+		printf '%s\n' "$(if $(URUNIT_SRC),src:$(URUNIT_SRC),$(URUNIT_REF))" > $@
+
+FORCE:
+
+$(BUILD_DIR)/guest/urunit-agent: | $(BUILD_DIR)/guest
+	ln -sfn urunit $@
+
+$(BUILD_DIR)/guest:
+	mkdir -p $(BUILD_DIR)/guest
+
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-# 3. overlay the guest binaries onto the base. A plain docker build, on
-#    purpose: bunny injects its own stock urunit, which the agent-capable one
-#    has to override, and a plain build inherits bunny's kernel and urunc
-#    annotations untouched.
+# 3. overlay the guest binary onto the base. A plain docker build: bunny
+#    injects its own stock urunit, which the agent-capable one has to
+#    override, and a plain build inherits bunny's kernel and urunc annotations
+#    untouched.
 overlay:
-	@test -f $(BUILD_DIR)/urunit -a -f $(BUILD_DIR)/urunit-agent \
+	@test -f $(BUILD_DIR)/guest/urunit -a -L $(BUILD_DIR)/guest/urunit-agent \
 		|| { echo "run 'make binaries' first"; exit 1; }
 	DOCKER_BUILDKIT=1 docker build --platform $(PLATFORM) \
 		--build-arg BASE=$(BASE_TAG) \
@@ -325,11 +298,12 @@ check:
 	@docker run --rm --platform $(PLATFORM) --entrypoint /bin/sh --user root $(IMAGE) -c '\
 		set -e; \
 		test -s /urunit       || { echo "missing /urunit"; exit 1; }; \
-		test -s /urunit-agent || { echo "missing /urunit-agent"; exit 1; }; \
+		test "$$(readlink /urunit-agent)" = urunit \
+			|| { echo "/urunit-agent is not a link to urunit"; exit 1; }; \
 		test -s /.boot/kernel || { echo "missing guest kernel"; exit 1; }; \
 		grep -q com.urunc.unikernel.binary /urunc.json \
 			|| { echo "no urunc metadata -- the overlay dropped bunny/urunc.json"; exit 1; }; \
-		echo "ok: kernel + urunit + urunit-agent + urunc.json"'
+		echo "ok: kernel + urunit + urunit-agent -> urunit + urunc.json"'
 	@docker run --rm --platform $(PLATFORM) --entrypoint /bin/sh $(IMAGE) -c '\
 		set -e; command -v $(CLI) >/dev/null || { echo "$(CLI) not on the runtime user PATH"; exit 1; }; \
 		echo "ok: $(CLI) runnable as $$(id -un)"'
@@ -373,7 +347,7 @@ push:
 #
 # Strip the `#syntax=` directive and BuildKit stops using bunny as its
 # frontend, so the very same Dockerfile produces an ordinary OCI image. No
-# overlay stage either: urunit and urunit-agent are guest-init binaries with
+# overlay stage either: urunit and its urunit-agent link are the guest init,
 # nothing to do in a container.
 #
 # The labels are applied here rather than inherited, because the overlay is
@@ -402,7 +376,7 @@ check-stock:
 	@docker run --rm --platform $(PLATFORM) --entrypoint /bin/sh --user root $(STOCK_IMAGE) -c '\
 		set -e; \
 		for p in /.boot/kernel /urunc.json /urunit /urunit-agent; do \
-			if [ -e "$$p" ]; then echo "stock image still carries $$p"; exit 1; fi; \
+			if [ -e "$$p" ] || [ -L "$$p" ]; then echo "stock image still carries $$p"; exit 1; fi; \
 		done; \
 		echo "ok: no kernel, no urunc.json, no urunit"'
 	@docker run --rm --platform $(PLATFORM) --entrypoint /bin/sh $(STOCK_IMAGE) -c '\

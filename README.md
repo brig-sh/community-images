@@ -90,10 +90,9 @@ Each agent is published twice, from the same Dockerfile:
 
 The stock variant is for the cases where a microVM is not what you want --
 running the agent under docker or podman, in a Kubernetes pod, in CI, or as a
-base to build your own guest image on. It is about 8MB smaller on the wire
-(`codex` 269MB against `codex-stock` 261MB): the guest kernel and the two init
-binaries, and not much else. The rootfs is the same, so most of the size is
-Ubuntu and the agent either way.
+base to build your own guest image on. It is smaller on the wire by the guest
+kernel and `urunit`, and not much else. The rootfs is the same, so most of the
+size is Ubuntu and the agent either way.
 
 They are not two Dockerfiles. The `#syntax` line is stripped and the same file
 is built plainly, in the same CI job, on the same runner, against the same
@@ -272,7 +271,7 @@ one that has actually been booted.
 
 ## Building locally
 
-You need Docker and nothing else. The guest binaries are compiled inside
+You need Docker and nothing else. The guest init is compiled inside
 containers, so there is no host toolchain to install -- this runs on an Apple
 Silicon Mac as-is.
 
@@ -291,7 +290,7 @@ unprivileged user. Useful knobs, all overridable on the command line:
 | `AGENT_UID` | `501` | uid of the in-guest user (`1000` for a Linux host) |
 | `ALT_UIDS` | (empty) | extra uids CI also publishes this image under |
 | `CLI_VERSION` | (empty) | agent CLI release for an image that names its ARG in `CLI_VERSION_ARG` (the Claude images: `CLAUDE_VERSION`); empty keeps the Dockerfile's default |
-| `URUNC_SRC` / `URUNIT_SRC` | cloned into `dist/src` | Guest init checkouts |
+| `URUNIT_SRC` | cloned into `dist/src` | Guest init checkout |
 
 `AGENT_UID` defaults to 501 because that is the first human user on macOS.
 Files the agent writes to a shared directory then carry your ownership and
@@ -309,11 +308,12 @@ rootfs. Delete that one line and you get an ordinary OCI image, which is a
 perfectly good thing to have.
 
 `Dockerfile.overlay` is then a plain `docker build` on top, copying in the
-guest init (`urunit`) and the exec agent (`urunit-agent`). It is separate on
-purpose: bunny injects its own stock `urunit`, and the agent-capable one has
-to override it. Both are compiled from source at build time, from public
-repos, so an image always ships the current init rather than whatever was
-vendored months ago.
+guest init (`urunit`). One static binary is both the init and the exec agent:
+`urunit-agent` is a symlink to it, and urunit picks its role from the name it
+runs under. The overlay is a separate stage because bunny injects its own
+stock `urunit`, and the agent-capable one has to override it. urunit is
+compiled from source at build time, from its public repo, so an image always
+ships the current init.
 
 `images/agent.mk` holds the actual build rules. A per-agent `Makefile` is four
 lines of data on top of it.
@@ -323,11 +323,11 @@ lines of data on top of it.
 Worth being explicit about, since these are the questions people ask.
 
 **No boot test in CI, on either architecture.** `make check` proves an image
-has a kernel, its urunc metadata, both guest binaries and a runnable CLI. It
-does not prove the thing boots. arm64 would need Apple Virtualization.framework
-and therefore an Apple Silicon runner; amd64 would need a Linux runner with
-urunc and devmapper set up. Treat the published images as build-verified, not
-boot-verified.
+has a kernel, its urunc metadata, `urunit` with its `urunit-agent` link and a
+runnable CLI. It does not prove the thing boots. arm64 would need Apple
+Virtualization.framework and therefore an Apple Silicon runner; amd64 would
+need a Linux runner with urunc and devmapper set up. Treat the published images
+as build-verified, not boot-verified.
 
 **Reproducibility is version-pinned, not bit-for-bit.** Every agent CLI is
 pinned to an exact version in its Dockerfile, so a rebuild installs the same

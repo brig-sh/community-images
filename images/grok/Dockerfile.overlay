@@ -1,4 +1,4 @@
-# Overlay stage: inject the urunc guest binaries onto the bunny-built image.
+# Overlay stage: inject the urunc guest init onto the bunny-built image.
 #
 # Deliberately a plain docker build with no #syntax line. bunny injects its
 # own stock urunit, which the agent-capable one has to override, and a plain
@@ -16,5 +16,5 @@ LABEL org.opencontainers.image.source="${SOURCE_URL}" \
       sh.brig.agent="grok" \
       sh.brig.agent.cli="grok"
 
-COPY dist/urunit /urunit
-COPY dist/urunit-agent /urunit-agent
+# urunit, and urunit-agent as a symlink to it.
+COPY dist/guest/ /
