@@ -88,9 +88,9 @@ make -C images/myagent build check
 ```
 
 `check` is worth running. It asserts the image has a kernel, its urunc
-metadata, both guest binaries, and a CLI the unprivileged user can actually
-run. Those are exactly the four ways an image looks fine and then fails at
-boot.
+metadata, `urunit` with its `urunit-agent` link, and a CLI the unprivileged
+user can actually run. Those are exactly the four ways an image looks fine and
+then fails at boot.
 
 ## Running a plain container image
 
