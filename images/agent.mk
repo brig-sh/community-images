@@ -118,8 +118,9 @@ URUNIT_REPO ?= https://github.com/NOFireAI/urunit
 #
 # It is on nofire, which carries our stack on top of upstream urunit: one early
 # init, /init, on every host, the host name from /urunc-hostname, and EMBED,
-# which a build that passes no EMBED, as this one is, leaves out.
-URUNIT_REF  ?= 1fc32bd3e8602b87b26101241e9d2ec2a11b6ed0
+# which a build that passes no EMBED, as this one is, leaves out. The go/
+# module that commit adds is what urunc imports.
+URUNIT_REF  ?= 4245bf92977de893200e624d04cf2a94d89c62db
 
 BUILD_DIR   := dist
 
