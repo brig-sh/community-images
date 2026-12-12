@@ -237,6 +237,9 @@ base:
 #    platform from a read-only mount of the checkout, into dist/guest. The
 #    overlay copies that directory onto /, so urunit-agent lands in the image
 #    as a symlink to urunit, the same layout as the boot-assets initrd.
+#    It is built with musl, as boot-assets' build-urunit.sh builds it. A
+#    static glibc urunit drops an exec session with no error when the user
+#    is unknown or a redirect cannot be opened (urunit's go/tests).
 binaries: $(BUILD_DIR)/guest/urunit $(BUILD_DIR)/guest/urunit-agent
 
 # urunit.ref names the source the binary was built from: URUNIT_REF, or the
@@ -246,8 +249,8 @@ $(BUILD_DIR)/guest/urunit: $(BUILD_DIR)/urunit.ref | $(BUILD_DIR)/guest
 	$(MAKE) sources
 	docker run --rm --platform $(PLATFORM) \
 		-v $(urunit_src):/src:ro -v $(CURDIR)/$(BUILD_DIR)/guest:/out \
-		ubuntu:24.04 bash -euc '\
-			apt-get update -qq && apt-get install -y -qq --no-install-recommends make gcc libc6-dev >/dev/null; \
+		alpine:3.21 sh -euc '\
+			apk add --no-cache build-base linux-headers >/dev/null; \
 			cp -r /src /build && make -C /build static >/dev/null && cp /build/dist/urunit_static /out/urunit'
 
 $(BUILD_DIR)/urunit.ref: FORCE | $(BUILD_DIR)
