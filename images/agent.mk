@@ -117,10 +117,11 @@ URUNIT_REPO ?= https://github.com/NOFireAI/urunit
 # urunc boot-assets pins names the same urunit in its urunit.pin.
 #
 # It is on nofire, which carries our stack on top of upstream urunit: one early
-# init, /init, on every host, the host name from /urunc-hostname, and EMBED,
-# which a build that passes no EMBED, as this one is, leaves out. The go/
-# module that commit adds is what urunc imports.
-URUNIT_REF  ?= 4245bf92977de893200e624d04cf2a94d89c62db
+# init, /init, on every host, the host name from /urunc-hostname, HOME for
+# the application from /etc/passwd as runc sets it, and EMBED, which a build
+# that passes no EMBED, as this one is, leaves out. The go/ module on that
+# branch is what urunc imports.
+URUNIT_REF  ?= 92c171c0703ded2607c3c37945d4a1e5eb958efd
 
 BUILD_DIR   := dist
 
