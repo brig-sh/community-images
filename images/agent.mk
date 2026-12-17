@@ -118,10 +118,11 @@ URUNIT_REPO ?= https://github.com/NOFireAI/urunit
 #
 # It is on nofire, which carries our stack on top of upstream urunit: one early
 # init, /init, on every host, the host name from /urunc-hostname, HOME for
-# the application from /etc/passwd as runc sets it, and EMBED, which a build
-# that passes no EMBED, as this one is, leaves out. The go/ module on that
-# branch is what urunc imports.
-URUNIT_REF  ?= 92c171c0703ded2607c3c37945d4a1e5eb958efd
+# the application from /etc/passwd as runc sets it, resource limits from the
+# RLIMIT records of urunit.conf, and EMBED, which a build that passes no
+# EMBED, as this one is, leaves out. The go/ module on that branch is what
+# urunc imports.
+URUNIT_REF  ?= 0daa33b9a49c831b5691240cef6dcfe23d2630d0
 
 BUILD_DIR   := dist
 
