@@ -26,88 +26,19 @@
 # No platform pin on the FROM, so the build follows --platform and the one
 # Dockerfile serves arm64 and amd64; the release asset is chosen from the
 # build architecture below.
-FROM ubuntu:24.04
 
-# The shared base every agent image in this repo starts from: TLS roots, a
-# fetcher, git, enough networking tooling to diagnose the guest from inside
-# it, and a working toolchain.
-#
-# The toolchain is not decoration. An agent asked to fix a bug will try to
-# build and test the thing it just edited, and a guest with no cc(1) fails at
-# that point with an error about the project rather than about the image.
-# python3 with venv and pip for the same reason.
-#
-# sudo is passwordless for the agent user, so it can apt-get install whatever
-# the task turns out to need. That is not a hole in the sandbox: the boundary
-# here is the VM, not the user account inside it, and an agent that cannot
-# install a missing header is an agent that stops halfway through the job. The
-# stock container variant inherits this too, which is worth knowing if you run
-# it somewhere the container boundary *is* your boundary.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl wget git bash procps less file jq unzip \
-    net-tools iproute2 iputils-ping dnsutils \
-    sudo build-essential pkg-config python3 python3-venv python3-pip \
- && rm -rf /var/lib/apt/lists/*
+# The toolchains, the locale and add-agent-user come from ../agent-base.
+# bunny ignores --build-arg, so the bootable build always starts from this
+# default. The stock build takes the AGENT_BASE that agent.mk passes.
+ARG AGENT_BASE=ghcr.io/brig-sh/agent-base:latest
+FROM ${AGENT_BASE}
 
-# The GitHub CLI, from GitHub's own signed apt repo rather than a release
-# tarball, so apt keeps it current alongside everything else. The keyring is
-# fetched fail-closed (a bad download aborts the layer), and the repo's arch
-# comes from dpkg so one line resolves on both arm64 and amd64.
-RUN install -m 0755 -d /usr/share/keyrings \
- && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-      -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
- && chmod 0644 /usr/share/keyrings/githubcli-archive-keyring.gpg \
- && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-      > /etc/apt/sources.list.d/github-cli.list \
- && apt-get update && apt-get install -y --no-install-recommends gh \
- && rm -rf /var/lib/apt/lists/* \
- && gh --version
-
-# Rust, via rustup, under /usr/local rather than a home directory -- a host
-# directory is mounted over the agent's home at boot and would hide it.
-#
-# The minimal profile plus clippy and rustfmt: an agent writing Rust reaches
-# for `cargo clippy` and `cargo fmt` immediately, while the offline docs the
-# default profile installs are dead weight in a sandbox.
-#
-# a+rwX, not a+rX, because the agent runs unprivileged and rustup writes into
-# these trees whenever it adds a target or a component.
-ENV RUSTUP_HOME=/usr/local/rustup \
-    CARGO_HOME=/usr/local/cargo \
-    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-RUN curl -fsSL https://sh.rustup.rs \
-      | sh -s -- -y --no-modify-path --profile minimal -c clippy -c rustfmt \
- && chmod -R a+rwX /usr/local/rustup /usr/local/cargo \
- && rustc --version && cargo --version && cargo clippy --version
-
-# node, for the agent's own extensions rather than for the CLI itself. Skills
-# and plugins routinely shell out to node or npx -- installing a Claude Code
-# plugin runs npm behind the scenes -- and a guest without them fails at the
-# point of use, with an error that names the skill rather than the image.
-# NodeSource, because Ubuntu 24.04 ships node 18.
-ARG NODE_MAJOR=22
-RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
- && apt-get install -y --no-install-recommends nodejs \
- && rm -rf /var/lib/apt/lists/* \
- && node --version && npx --version
-
-# uid 501 is the first human user on macOS. Files the agent writes to a
-# virtiofs share (its persistent home, a mounted project directory) then
-# carry the host user's ownership and stay writable from both sides.
-# AGENT_USER is declared here rather than beside the USER line at the bottom
-# because this step has to know it. The root variant needs no account
-# created: root is already here, with a home and with sudo, and
-# `useradd -u 0` fails outright with "UID 0 is not unique".
+# The account the agent runs as. ../agent-base/add-agent-user has the uid
+# handling. AGENT_USER is declared here, not beside the USER line at the
+# bottom, because this step needs it: for root the helper creates no account.
 ARG AGENT_UID=501
 ARG AGENT_USER=codex
-RUN if [ "${AGENT_USER}" = root ]; then \
-        mkdir -p /work; \
-    else \
-        useradd -m -u ${AGENT_UID} -s /bin/bash codex \
-     && mkdir -p /work && chown codex:codex /work \
-     && printf 'codex ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/codex \
-     && chmod 0440 /etc/sudoers.d/codex; \
-    fi
+RUN add-agent-user "${AGENT_USER}" "${AGENT_UID}"
 
 # Codex from the package attached to the upstream GitHub release. codex
 # itself is a static musl binary, so it needs nothing from the node installed
@@ -184,9 +115,6 @@ RUN arch="$(dpkg --print-architecture)" \
 # its own loopback, finds nothing listening, and the login never completes.
 # Device auth has no redirect and no listener: the CLI polls the provider
 # outbound, which is all a sandboxed guest can do anyway.
-ENV LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8 \
-    TERM=xterm-256color
 
 # The account the image ends on. `codex` is the answer on a root brig
 # install: the agent is the host's own user and the workspace stays that
